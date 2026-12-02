@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.network
 
 import au.galaxynexus.createmon.api.ApiResult
@@ -245,5 +249,62 @@ class NetworkRoutingTest {
             adapter.updatePresence(enabled = true, details = "In Launcher", state = "Idle")
             assertEquals(DiscordPresenceStatus.NotConfigured, adapter.status.value)
         }
+    }
+
+    @Test
+    fun `routing engine skips TCP probes when server is known offline and separates cache by host and port`() = runTest {
+        var dialCount = 0
+        val engine = NetworkRoutingEngine(
+            tcpConnector = { _, port, _ ->
+                dialCount++
+                port.toLong() % 100L
+            },
+            sampleCount = 1,
+        )
+
+        val offline = engine.recommendRoute(
+            endpoints = listOf(brisbaneDirect, sydneyProxy),
+            knownGameServerOnline = false,
+        )
+        assertEquals(RouteReason.GAME_SERVER_OFFLINE, offline.reason)
+        assertEquals(0, dialCount, "No TCP probes should run when game server is known offline")
+
+        // Same endpoint ID with different ports must not collide in probeCache
+        val probeA = engine.probeEndpoint(brisbaneDirect.copy(port = 25565))
+        val probeB = engine.probeEndpoint(brisbaneDirect.copy(port = 25575))
+        assertEquals(2, dialCount, "Different host:port with same endpoint id must use separate cache entries")
+        assertEquals(65L, probeA.medianRttMs)
+        assertEquals(75L, probeB.medianRttMs)
+    }
+
+    @Test
+    fun `edge proxy orchestrator rejects invalid UUID and blank bearer token without calling API`() = runTest {
+        var apiCalls = 0
+        val fakeApi = object : CreatemonPlatformApi {
+            override val isConfigured: Boolean = true
+            override val isSimulatedDevData: Boolean = false
+            override suspend fun fetchServerStatus(): ApiResult<ServerStatusDto> = ApiResult.NotConfigured
+            override suspend fun fetchNews(): ApiResult<List<NewsArticleDto>> = ApiResult.NotConfigured
+            override suspend fun fetchEvents(): ApiResult<List<CommunityEventDto>> = ApiResult.NotConfigured
+            override suspend fun fetchNetworkEndpoints(): ApiResult<List<NetworkEndpointDto>> = ApiResult.NotConfigured
+            override suspend fun fetchTrainerProfile(minecraftUuid: String, bearerToken: String?): ApiResult<TrainerProfileDto> = ApiResult.NotConfigured
+            override suspend fun fetchLatestSignedManifest(channel: ReleaseChannel): ApiResult<SignedManifestEnvelope> = ApiResult.NotConfigured
+            override suspend fun requestEdgeProxyRoute(request: ProxyRouteRequestDto, bearerToken: String): ApiResult<ProxyRouteResponseDto> {
+                apiCalls++
+                return ApiResult.NotConfigured
+            }
+            override fun close() = Unit
+        }
+        val orchestrator = EdgeProxyOrchestrator(platformApi = fakeApi, pollIntervalMs = 1L, maxPollAttempts = 1)
+
+        val badUuid = orchestrator.requestEdgeProxy(minecraftUuid = "not-a-uuid", bearerToken = "valid-token")
+        assertEquals(EdgeProxyState.UNAVAILABLE, badUuid.state)
+
+        val blankToken = orchestrator.requestEdgeProxy(
+            minecraftUuid = "00000000-0000-0000-0000-000000000001",
+            bearerToken = "   ",
+        )
+        assertEquals(EdgeProxyState.UNAVAILABLE, blankToken.state)
+        assertEquals(0, apiCalls, "Invalid UUID or blank token must never call platform API")
     }
 }

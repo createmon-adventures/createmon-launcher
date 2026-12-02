@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.core
 
 import au.galaxynexus.createmon.core.model.AdvancedSettings
@@ -56,7 +60,7 @@ class CoreFoundationTest {
             Launching --username PlayerOne --accessToken secret_mc_token_123 --accessToken=alt_token_456 --xuid 99999
             Authorization: Bearer super_secret_bearer_token
             {"access_token":"abc123","refresh_token":"xyz789","Token":"xbl_secret_tok","identityToken":"XBL3.0 x=uhs;xsts_secret"}
-            Callback http://localhost:51234/callback?code=oauth_code_secret_99&state=ok
+            Callback http://localhost:51234/callback?code=oauth_code_secret_99&state=oauth_csrf_state_777
             Form code_verifier=pkce_verifier_secret_888&grant_type=authorization_code
             JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturePartHere
             Path C:\Users\Player\AppData\Roaming\ModrinthApp\profiles\Createmon
@@ -72,11 +76,20 @@ class CoreFoundationTest {
         assertFalse(redacted.contains("xbl_secret_tok"))
         assertFalse(redacted.contains("xsts_secret"))
         assertFalse(redacted.contains("oauth_code_secret_99"))
+        assertFalse(redacted.contains("oauth_csrf_state_777"))
         assertFalse(redacted.contains("pkce_verifier_secret_888"))
         assertFalse(redacted.contains("signaturePartHere"))
         assertFalse(redacted.contains("C:\\Users\\Player"))
         assertFalse(redacted.contains("/home/playerone"))
         assertTrue(redacted.contains("<USER_HOME>"))
         assertTrue(redacted.contains("[REDACTED]"))
+    }
+
+    @Test
+    fun `build info declares GPL-3_0-or-later and mandatory Minecraft disclaimer`() {
+        assertEquals("GPL-3.0-or-later", au.galaxynexus.createmon.core.model.LauncherBuildInfo.LICENSE_SPDX)
+        assertTrue(au.galaxynexus.createmon.core.model.LauncherBuildInfo.MINECRAFT_DISCLAIMER.contains("NOT AN OFFICIAL MINECRAFT PRODUCT"))
+        assertTrue(au.galaxynexus.createmon.core.model.LauncherBuildInfo.SOURCE_REPOSITORY_URL.startsWith("https://github.com/createmon-adventures/"))
+        assertEquals("Createmon Trainer", au.galaxynexus.createmon.core.model.TrainerRank.CREATEMON_TRAINER.displayName)
     }
 }

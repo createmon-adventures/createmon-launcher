@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.updater
 
 import au.galaxynexus.createmon.core.model.ReleaseChannel
@@ -238,6 +242,59 @@ class UpdaterAndTufTest {
         } finally {
             server.stop(0)
             tempRoot.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `SelfUpdateService enforces release channel isolation and rejects spoofed local URLs`() = runTest {
+        val key = ManifestCrypto.generateEd25519KeyPair("release-channel-key")
+        val now = Instant.now().epochSecond
+        val betaManifest = LauncherUpdateManifest(
+            launcherVersion = "0.3.0-beta.1",
+            releaseSequence = 30L,
+            channel = ReleaseChannel.BETA,
+            publishedAtEpochSeconds = now,
+            expiresAtEpochSeconds = now + 86_400L,
+            releaseNotes = "Beta build",
+            artifacts = listOf(
+                LauncherUpdateArtifact(
+                    platform = LauncherUpdatePlatform.WINDOWS_X64,
+                    fileName = "createmon-launcher-0.3.0-beta.1.msi",
+                    sizeBytes = 128L,
+                    sha256 = "a".repeat(64),
+                    packagingType = "msi",
+                    downloadUrls = listOf("https://updates.createmonadventures.com/createmon.msi"),
+                ),
+            ),
+        )
+        val policy = LauncherUpdateTrustPolicy(
+            trustedKeys = listOf(TrustedRootKey(key.keyId, key.publicKeyBase64)),
+            signatureThreshold = 1,
+            allowInsecureLocalUrls = true,
+        )
+
+        SelfUpdateService(updateFeedUrl = "http://localhost.evil.com").use { updater ->
+            val envelope = updater.signUpdateManifest(betaManifest, listOf(key.keyId to key.privateKeyBase64))
+
+            // Cross-channel Beta manifest must be rejected when expecting STABLE
+            val crossChannel = updater.evaluateUpdate(
+                currentLauncherVersion = "0.1.0",
+                envelope = envelope,
+                policy = policy,
+                platform = LauncherUpdatePlatform.WINDOWS_X64,
+                expectedChannel = ReleaseChannel.STABLE,
+                nowEpochSeconds = now,
+            )
+            assertIs<LauncherUpdateCheckResult.RejectedOrFailed>(crossChannel)
+
+            // Spoofed local hostname http://localhost.evil.com must be rejected
+            val spoofCheck = updater.checkForRemoteUpdate(
+                currentLauncherVersion = "0.1.0",
+                channel = ReleaseChannel.STABLE,
+                policy = policy,
+                platform = LauncherUpdatePlatform.WINDOWS_X64,
+            )
+            assertIs<LauncherUpdateCheckResult.RejectedOrFailed>(spoofCheck)
         }
     }
 }

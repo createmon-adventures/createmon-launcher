@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.auth
 
 import com.sun.net.httpserver.HttpServer
@@ -482,6 +486,180 @@ class AuthenticationTest {
             assertIs<AuthError.NotConfigured>(res.error)
         } finally {
             svc.close()
+        }
+    }
+
+    @Test
+    fun `macOS Keychain vault passes Base64 secret over stdin only, never argv, and round-trips cleanly`() {
+        val stored = mutableMapOf<String, String>()
+        val capturedArgs = mutableListOf<List<String>>()
+        val capturedStdins = mutableListOf<String?>()
+
+        val fakeRunner = object : VaultCommandRunner {
+            override fun run(args: List<String>, stdinBytes: ByteArray?, timeoutSeconds: Long): VaultCommandOutput {
+                capturedArgs += args
+                val stdinText = stdinBytes?.let { String(it.copyOf(), StandardCharsets.UTF_8) }
+                capturedStdins += stdinText
+                return when {
+                    args == listOf(MacOsKeychainCredentialVault.SECURITY_BIN, "default-keychain") ->
+                        VaultCommandOutput(0, "\"/Users/test/Library/Keychains/login.keychain-db\"\n".toByteArray(StandardCharsets.UTF_8))
+
+                    args == listOf(MacOsKeychainCredentialVault.SECURITY_BIN, "-i") -> {
+                        val line = stdinText.orEmpty().trim()
+                        val account = Regex("-a\\s+(\\S+)").find(line)?.groupValues?.get(1) ?: error("Missing -a")
+                        val secret = line.substringAfter(" -w ")
+                        stored[account] = secret
+                        VaultCommandOutput(0, ByteArray(0))
+                    }
+
+                    args.getOrNull(1) == "find-generic-password" -> {
+                        val account = args[args.indexOf("-a") + 1]
+                        val secret = stored[account]
+                        if (secret == null) {
+                            VaultCommandOutput(44, ByteArray(0))
+                        } else {
+                            VaultCommandOutput(0, "$secret\n".toByteArray(StandardCharsets.UTF_8))
+                        }
+                    }
+
+                    args.getOrNull(1) == "delete-generic-password" -> {
+                        val account = args[args.indexOf("-a") + 1]
+                        stored.remove(account)
+                        VaultCommandOutput(0, ByteArray(0))
+                    }
+
+                    else -> VaultCommandOutput(1, ByteArray(0))
+                }
+            }
+        }
+
+        assertTrue(MacOsKeychainCredentialVault.isAvailable(fakeRunner))
+        val unavailableRunner = object : VaultCommandRunner {
+            override fun run(args: List<String>, stdinBytes: ByteArray?, timeoutSeconds: Long) =
+                VaultCommandOutput(1, ByteArray(0))
+        }
+        assertFalse(MacOsKeychainCredentialVault.isAvailable(unavailableRunner))
+
+        val vault = MacOsKeychainCredentialVault(runner = fakeRunner)
+        val uuid = "0123456789abcdef0123456789abcdef"
+        val tokens = StoredAccountTokens(
+            msAccessToken = "secret-ms-access-xyz",
+            msRefreshToken = "secret-ms-refresh-abc",
+            msExpiresAtEpochSeconds = 2_000_000_000L,
+            minecraftAccessToken = "secret-mc-jwt-999",
+            minecraftExpiresAtEpochSeconds = 2_000_000_000L,
+            entitlementVerified = true,
+        )
+
+        vault.saveTokens(uuid, tokens)
+
+        // Secrets must NEVER appear in command-line arguments
+        capturedArgs.forEach { argv ->
+            val joined = argv.joinToString(" ")
+            assertFalse(joined.contains("secret-ms-access-xyz"))
+            assertFalse(joined.contains("secret-ms-refresh-abc"))
+            assertFalse(joined.contains("secret-mc-jwt-999"))
+        }
+        // Interactive mode stdin was used for saveTokens
+        assertTrue(capturedArgs.any { it == listOf(MacOsKeychainCredentialVault.SECURITY_BIN, "-i") })
+        assertTrue(capturedStdins.any { it != null && it.startsWith("add-generic-password -U -a $uuid") })
+
+        val loaded = vault.loadTokens(uuid)
+        assertEquals(tokens, loaded)
+
+        vault.deleteTokens(uuid)
+        assertNull(vault.loadTokens(uuid))
+    }
+
+    @Test
+    fun `loopback callback server blocks forged DNS-rebinding Host header and authorize URL rejects non-loopback HTTP`() = runTest {
+        val state = "anti-csrf-host-check-state"
+        LoopbackOAuthCallbackServer(expectedState = state).use { cb ->
+            // Send raw HTTP request with forged Host header to simulate DNS rebinding
+            java.net.Socket("127.0.0.1", cb.port).use { sock ->
+                sock.soTimeout = 3_000
+                val rawReq = "GET /callback?state=$state&code=stolen-code HTTP/1.1\r\nHost: evil.example:${cb.port}\r\nConnection: close\r\n\r\n"
+                sock.getOutputStream().write(rawReq.toByteArray(StandardCharsets.US_ASCII))
+                sock.getOutputStream().flush()
+                val statusLine = sock.getInputStream().bufferedReader(StandardCharsets.US_ASCII).readLine().orEmpty()
+                assertTrue(statusLine.contains("403"), "Expected 403 Forbidden for forged Host header, got: $statusLine")
+            }
+
+            // Callback slot must still be unconsumed so a legitimate loopback request succeeds
+            val (okStatus, _) = httpRequest("http://127.0.0.1:${cb.port}/callback?state=$state&code=legit-code")
+            assertEquals(200, okStatus)
+            assertEquals(OAuthCallbackResult.AuthorizationCode("legit-code"), cb.awaitCallback(2_000L))
+        }
+
+        // PkceGenerator.buildAuthorizeUrl must reject non-loopback plaintext HTTP endpoints
+        val pkce = PkceGenerator.generate()
+        val failed = runCatching {
+            PkceGenerator.buildAuthorizeUrl(
+                authorizeEndpoint = "http://evil.example/authorize",
+                clientId = "test-client",
+                redirectUri = "http://localhost:12345/callback",
+                pkce = pkce,
+            )
+        }.isFailure
+        assertTrue(failed, "Expected non-loopback HTTP authorize endpoint to be rejected")
+    }
+
+    @Test
+    fun `AccountManager purges vault on refresh UUID mismatch and clearAllAccounts wipes vault and accounts file`() = runTest {
+        val tempDir = Files.createTempDirectory("createmon-acct-security-test")
+        // Mock server returns profile UUID "0123456789abcdef0123456789abcdef" on refresh
+        val (server, endpoints) = startMockAuthServer(MockAuthConfig(hasEntitlement = true))
+        val vault = SessionOnlyCredentialVault()
+        val config = AuthConfig("test-client", endpoints)
+        val svc = MicrosoftAuthService(config)
+        val manager = AccountManager(tempDir.resolve("config"), vault, svc, config)
+        try {
+            val now = Instant.now().epochSecond
+            val originalUuid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            val otherUuid = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            manager.recordAuthenticatedSession(
+                AuthResult.Success(
+                    MinecraftAccount(originalUuid, "OriginalTrainer", addedAtEpochSeconds = now, isSessionOnly = true),
+                    StoredAccountTokens(
+                        msAccessToken = "ms-old",
+                        msRefreshToken = "ms-refresh-returns-different-user",
+                        msExpiresAtEpochSeconds = now - 600,
+                        minecraftAccessToken = "expired-mc",
+                        minecraftExpiresAtEpochSeconds = now - 600,
+                        entitlementVerified = true,
+                    ),
+                )
+            )
+            manager.recordAuthenticatedSession(
+                AuthResult.Success(
+                    MinecraftAccount(otherUuid, "SecondTrainer", addedAtEpochSeconds = now, isSessionOnly = true),
+                    StoredAccountTokens(
+                        msAccessToken = "ms-2",
+                        msRefreshToken = "ms-ref-2",
+                        msExpiresAtEpochSeconds = now + 3600,
+                        minecraftAccessToken = "valid-mc-2",
+                        minecraftExpiresAtEpochSeconds = now + 3600,
+                        entitlementVerified = true,
+                    ),
+                )
+            )
+
+            // Switching to originalUuid triggers refresh which returns a DIFFERENT UUID -> must fail closed and purge vault
+            manager.selectActiveAccount(originalUuid)
+            val mismatchCreds = manager.acquireValidLaunchToken()
+            assertNull(mismatchCreds, "Refresh returning mismatched Minecraft UUID must fail closed")
+            assertNull(vault.loadTokens(originalUuid), "Vault tokens for mismatched account must be purged")
+
+            // clearAllAccounts wipes remaining vault tokens, state, and accounts.json on disk
+            manager.clearAllAccounts()
+            assertTrue(manager.state.value.accounts.isEmpty())
+            assertNull(manager.state.value.activeAccount)
+            assertNull(vault.loadTokens(otherUuid))
+            assertFalse(Files.exists(tempDir.resolve("config/accounts.json")))
+        } finally {
+            manager.close()
+            server.stop(0)
+            tempDir.toFile().deleteRecursively()
         }
     }
 }

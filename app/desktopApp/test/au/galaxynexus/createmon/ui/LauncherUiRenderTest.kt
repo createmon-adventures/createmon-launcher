@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.ui
 
 import androidx.compose.ui.ImageComposeScene
@@ -255,7 +259,39 @@ class LauncherUiRenderTest {
             1280,
             720,
             1f,
-            outDir?.resolve("13_dialog_install_guidance.png"),
+            outDir?.resolve("13_settings_accounts.png"),
+            signedInReady.copy(selectedDestination = NavDestination.SETTINGS, selectedSettingsSection = SettingsSection.ACCOUNTS),
+        )
+        renderPng(
+            1280,
+            720,
+            1f,
+            outDir?.resolve("14_settings_privacy.png"),
+            signedInReady.copy(selectedDestination = NavDestination.SETTINGS, selectedSettingsSection = SettingsSection.PRIVACY),
+        )
+        renderPng(
+            1280,
+            720,
+            1f,
+            outDir?.resolve("15_dialog_clear_accounts.png"),
+            signedInReady.copy(showClearAllAccountsDialog = true),
+        )
+        renderPng(
+            1280,
+            720,
+            1f,
+            outDir?.resolve("16_home_signing_in.png"),
+            base.copy(
+                accountState = base.accountState.copy(
+                    stage = au.galaxynexus.createmon.auth.AuthStage.AWAITING_BROWSER_LOGIN,
+                ),
+            ),
+        )
+        renderPng(
+            1280,
+            720,
+            1f,
+            outDir?.resolve("17_dialog_install_guidance.png"),
             base.copy(showInstallGuidanceDialog = true),
         )
     }
