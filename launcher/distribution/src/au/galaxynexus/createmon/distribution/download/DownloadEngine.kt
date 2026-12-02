@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.distribution.download
 
 import au.galaxynexus.createmon.core.manifest.DownloadSource
@@ -184,6 +188,19 @@ class DownloadEngine(
 
         val totalFiles = items.size
         val totalBytes = items.sumOf { it.expectedSize.coerceAtLeast(0L) }
+        val uncachedBytes = items
+            .filter { cache.getVerifiedBlob(it.expectedSha256, it.expectedSize, verifyHash = false) == null }
+            .sumOf { it.expectedSize.coerceAtLeast(0L) }
+        if (uncachedBytes > 0L) {
+            val usableSpace = runCatching { Files.getFileStore(stagingDir).usableSpace }.getOrNull()
+            val requiredWithHeadroom = uncachedBytes + MIN_DISK_HEADROOM_BYTES
+            if (usableSpace != null && usableSpace < requiredWithHeadroom) {
+                throw IOException(
+                    "Insufficient disk space in $stagingDir: need at least ${requiredWithHeadroom / (1024 * 1024)} MiB, " +
+                        "only ${usableSpace / (1024 * 1024)} MiB available."
+                )
+            }
+        }
         val completedFiles = AtomicInteger(0)
         val failedFiles = AtomicInteger(0)
         val downloadedBytes = AtomicLong(0L)
@@ -443,7 +460,7 @@ class DownloadEngine(
                     arrayOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
                 }
 
-                val maxAllowedBytes = if (expectedSize > 0L) expectedSize else Long.MAX_VALUE
+                val maxAllowedBytes = if (expectedSize > 0L) expectedSize else MAX_UNKNOWN_SIZE_BYTES
                 var totalFileBytes = if (appendMode) existingBytes else 0L
 
                 val channel = response.bodyAsChannel()
@@ -493,6 +510,8 @@ class DownloadEngine(
 
     companion object {
         private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
+        private const val MAX_UNKNOWN_SIZE_BYTES: Long = 2L * 1024 * 1024 * 1024 // 2 GiB safety cap
+        private const val MIN_DISK_HEADROOM_BYTES: Long = 64L * 1024 * 1024 // 64 MiB headroom
 
         fun createDefaultHttpClient(): HttpClient = HttpClient(CIO) {
             install(HttpTimeout) {

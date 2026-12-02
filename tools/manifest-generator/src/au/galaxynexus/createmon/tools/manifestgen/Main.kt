@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.tools.manifestgen
 
 import au.galaxynexus.createmon.api.ModrinthHashResolver
@@ -10,10 +14,15 @@ import au.galaxynexus.createmon.distribution.modpack.ProfileInspectionOptions
 import au.galaxynexus.createmon.distribution.security.ManifestCrypto
 import kotlinx.coroutines.runBlocking
 import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.system.exitProcess
+
+private val SAFE_KEY_ID_REGEX = Regex("^[A-Za-z0-9._-]{1,64}$")
 
 fun main(args: Array<String>) {
     if (args.isEmpty() || "--help" in args || "-h" in args) {
@@ -26,13 +35,26 @@ fun main(args: Array<String>) {
     // Key generation mode
     flags["--keygen"]?.let { keyDirStr ->
         val keyId = flags["--key-id"] ?: "createmon-root-2026"
+        if (!SAFE_KEY_ID_REGEX.matches(keyId)) {
+            System.err.println("ERROR: Invalid --key-id '$keyId'. Use 1-64 characters matching [A-Za-z0-9._-].")
+            exitProcess(1)
+        }
+        val force = flags.containsKey("--force")
         val keyDir = Paths.get(keyDirStr)
         Files.createDirectories(keyDir)
-        val kp = ManifestCrypto.generateEd25519KeyPair(keyId)
         val pubFile = keyDir.resolve("$keyId.pub.b64")
         val privFile = keyDir.resolve("$keyId.key.b64")
-        Files.writeString(pubFile, kp.publicKeyBase64, StandardCharsets.UTF_8)
-        Files.writeString(privFile, kp.privateKeyBase64, StandardCharsets.UTF_8)
+        if (!force && (Files.exists(pubFile) || Files.exists(privFile))) {
+            System.err.println("ERROR: Key files for '$keyId' already exist in $keyDir. Pass --force to overwrite.")
+            exitProcess(1)
+        }
+
+        val kp = ManifestCrypto.generateEd25519KeyPair(keyId)
+        writeAtomicString(pubFile, kp.publicKeyBase64)
+        writeAtomicString(privFile, kp.privateKeyBase64)
+        runCatching {
+            Files.setPosixFilePermissions(privFile, PosixFilePermissions.fromString("rw-------"))
+        }
         println("Generated Ed25519 keypair '$keyId':")
         println("  Public key : $pubFile")
         println("  Private key: $privFile  (KEEP SECRET — never commit to version control)")
@@ -54,7 +76,14 @@ fun main(args: Array<String>) {
     val outputPath = flags["--output"]?.let { Paths.get(it) }
     val dryRun = flags.containsKey("--dry-run") || outputPath == null
     val version = flags["--version"] ?: "1.0.0"
-    val sequence = flags["--sequence"]?.toLongOrNull() ?: 1L
+    val sequence = if (flags.containsKey("--sequence")) {
+        flags["--sequence"]?.toLongOrNull()?.takeIf { it >= 1L } ?: run {
+            System.err.println("ERROR: --sequence must be a positive integer >= 1 (got '${flags["--sequence"]}').")
+            exitProcess(1)
+        }
+    } else {
+        1L
+    }
     val channel = ReleaseChannel.fromId(flags["--channel"] ?: "stable") ?: run {
         System.err.println("ERROR: Unknown release channel '${flags["--channel"]}'. Use stable, beta, or experimental.")
         exitProcess(1)
@@ -70,6 +99,12 @@ fun main(args: Array<String>) {
         ManifestJson.lenientReader.decodeFromString<ModpackManifest>(
             Files.readString(prevPath, StandardCharsets.UTF_8)
         )
+    }
+    if (previousManifest != null && sequence <= previousManifest.releaseSequence) {
+        System.err.println(
+            "ERROR: --sequence ($sequence) must be strictly greater than previous manifest releaseSequence (${previousManifest.releaseSequence})."
+        )
+        exitProcess(1)
     }
 
     val inspector = ModrinthProfileInspector()
@@ -140,14 +175,35 @@ fun main(args: Array<String>) {
         val signKeyPath = flags["--sign-key"]
         if (signKeyPath != null) {
             val keyId = flags["--key-id"] ?: "createmon-root-2026"
+            if (!SAFE_KEY_ID_REGEX.matches(keyId)) {
+                System.err.println("ERROR: Invalid --key-id '$keyId'. Use 1-64 characters matching [A-Za-z0-9._-].")
+                exitProcess(1)
+            }
             val privateKeyB64 = Files.readString(Paths.get(signKeyPath), StandardCharsets.UTF_8).trim()
             val envelope = ManifestCrypto.signManifest(finalManifest, keyId, privateKeyB64)
-            Files.writeString(out, ManifestJson.canonical.encodeToString(envelope), StandardCharsets.UTF_8)
+            writeAtomicString(out, ManifestJson.canonical.encodeToString(envelope))
             println("Wrote signed manifest envelope (keyId=$keyId) to $out")
         } else {
-            Files.writeString(out, ManifestJson.canonical.encodeToString(finalManifest), StandardCharsets.UTF_8)
+            writeAtomicString(out, ManifestJson.canonical.encodeToString(finalManifest))
             println("Wrote unsigned deterministic manifest to $out (sign before publishing!)")
         }
+    }
+}
+
+private fun writeAtomicString(target: Path, content: String) {
+    val parent = target.toAbsolutePath().parent ?: Paths.get(".")
+    Files.createDirectories(parent)
+    val tmp = Files.createTempFile(parent, ".manifestgen-", ".tmp")
+    try {
+        Files.writeString(tmp, content, StandardCharsets.UTF_8)
+        try {
+            Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+        }
+    } catch (e: Exception) {
+        runCatching { Files.deleteIfExists(tmp) }
+        throw e
     }
 }
 
@@ -180,19 +236,20 @@ private fun printUsage() {
 
         Usage:
           manifest-generator --source <modrinth-profile-dir> [options]
-          manifest-generator --keygen <output-dir> [--key-id <id>]
+          manifest-generator --keygen <output-dir> [--key-id <id>] [--force]
 
         Options:
           --source <dir>          Path to Modrinth Createmon profile directory (read-only)
           --output <file>         Output path for generated JSON manifest
           --previous <file>       Optional previous manifest JSON for change summary diff
           --version <semver>      Release version (default: 1.0.0)
-          --sequence <number>     Monotonic release sequence (default: 1)
+          --sequence <number>     Monotonic release sequence >= 1 (default: 1)
           --channel <name>        stable | beta | experimental (default: stable)
           --include-configs       Include config/ files as player-editable (CREATE_IF_MISSING)
           --resolve-modrinth      Batch-lookup mod SHA-512 hashes via official Modrinth API for upstream URLs
           --sign-key <file>       Path to base64 PKCS8 Ed25519 private key to emit SignedManifestEnvelope
           --key-id <id>           Key identifier for signing/keygen (default: createmon-root-2026)
+          --force                 Allow overwriting existing key files in --keygen mode
           --dry-run               Inspect and validate without writing output files
         """.trimIndent()
     )

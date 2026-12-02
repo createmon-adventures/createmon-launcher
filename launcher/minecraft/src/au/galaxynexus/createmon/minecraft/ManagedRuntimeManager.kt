@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.minecraft
 
 import au.galaxynexus.createmon.core.manifest.DownloadSource
@@ -5,6 +9,7 @@ import au.galaxynexus.createmon.core.manifest.DownloadSourceType
 import au.galaxynexus.createmon.core.model.JavaRuntimeInfo
 import au.galaxynexus.createmon.distribution.download.DownloadEngine
 import au.galaxynexus.createmon.distribution.download.DownloadItem
+import au.galaxynexus.createmon.distribution.download.DownloadOriginPolicy
 import au.galaxynexus.createmon.distribution.download.DownloadProgress
 import au.galaxynexus.createmon.distribution.security.SafePaths
 import au.galaxynexus.createmon.platform.DesktopOs
@@ -38,7 +43,9 @@ class ManagedRuntimeManager(
     private val hardwareDetector: HardwareDetector,
     private val downloadEngine: DownloadEngine,
     private val adoptiumApiBase: String = "https://api.adoptium.net/v3",
+    private val originPolicy: DownloadOriginPolicy = DownloadOriginPolicy(),
     private val httpClient: HttpClient = HttpClient(CIO) {
+        followRedirects = false
         install(HttpTimeout) {
             connectTimeoutMillis = 15_000
             socketTimeoutMillis = 30_000
@@ -86,7 +93,8 @@ class ManagedRuntimeManager(
             else -> "x64"
         }
 
-        val apiUrl = "$adoptiumApiBase/assets/latest/21/hotspot?architecture=$archParam&image_type=jre&os=$osParam&vendor=eclipse"
+        val apiUrl = "${adoptiumApiBase.trimEnd('/')}/assets/latest/21/hotspot?architecture=$archParam&image_type=jre&os=$osParam&vendor=eclipse"
+        originPolicy.validateUrl(apiUrl)
         logger.info("Querying Adoptium Temurin 21 LTS metadata from {}", apiUrl)
 
         val response = httpClient.get(apiUrl)

@@ -1,10 +1,16 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.distribution.security
 
 import au.galaxynexus.createmon.core.manifest.ManifestValidator
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.zip.ZipInputStream
 
 class UnsafePathException(message: String) : SecurityException(message)
@@ -12,7 +18,7 @@ class UnsafePathException(message: String) : SecurityException(message)
 object SafePaths {
     /**
      * Resolves [relativePath] strictly inside [root], rejecting traversal,
-     * absolute paths, drive letters, reserved names, and symbolic links escaping [root].
+     * absolute paths, drive letters, reserved names, symbolic links, and Windows NTFS junctions escaping [root].
      */
     fun resolveWithinRoot(root: Path, relativePath: String): Path {
         if (!ManifestValidator.isSafeRelativePath(relativePath)) {
@@ -25,12 +31,15 @@ object SafePaths {
             throw UnsafePathException("Path '$relativePath' escapes root directory '$normalizedRoot'")
         }
 
-        // Reject symbolic links anywhere along the relative path inside root
+        // Reject symbolic links and Windows NTFS junctions / reparse points anywhere along the relative path inside root
         var cursor = normalizedRoot
         for (segment in relativePath.split('/')) {
             cursor = cursor.resolve(segment)
-            if (Files.exists(cursor) && Files.isSymbolicLink(cursor)) {
-                throw UnsafePathException("Symbolic link encountered along managed path: '$relativePath'")
+            if (Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
+                val attrs = Files.readAttributes(cursor, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                if (attrs.isSymbolicLink || attrs.isOther) {
+                    throw UnsafePathException("Symbolic link or junction encountered along managed path: '$relativePath'")
+                }
             }
         }
 

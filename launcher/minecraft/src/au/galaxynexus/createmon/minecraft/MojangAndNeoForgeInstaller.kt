@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.minecraft
 
 import au.galaxynexus.createmon.core.model.LauncherBuildInfo
@@ -7,9 +11,10 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -133,7 +138,7 @@ class MojangAndNeoForgeInstaller(
         // 2. OS-filtered libraries
         val activeLibs = metadata.libraries.filter { MojangRuleEvaluator.isAllowed(it.rules) }
         val semaphore = CoroutineSemaphore(maxConcurrency.coerceIn(1, 16))
-        var doneLibs = 0
+        val doneLibs = java.util.concurrent.atomic.AtomicInteger(0)
         coroutineScope {
             activeLibs.map { lib ->
                 async {
@@ -145,8 +150,8 @@ class MojangAndNeoForgeInstaller(
                             ?: "${lib.url?.trimEnd('/') ?: "https://libraries.minecraft.net"}/$relPath"
                         val target = SafePaths.resolveWithinRoot(paths.librariesDir, relPath)
                         downloadIfMissingOrInvalidHash(url, target, expectedSha1 = artifact?.sha1)
-                        doneLibs++
-                        onProgress(RuntimeInstallProgress("Installing libraries", doneLibs, activeLibs.size))
+                        val completed = doneLibs.incrementAndGet()
+                        onProgress(RuntimeInstallProgress("Installing libraries", completed, activeLibs.size))
                     }
                 }
             }.awaitAll()
@@ -162,7 +167,7 @@ class MojangAndNeoForgeInstaller(
         val assetIndex = json.decodeFromString<AssetIndexFile>(Files.readString(indexFile, StandardCharsets.UTF_8))
 
         val objects = assetIndex.objects.values.distinctBy { it.hash }
-        var doneAssets = 0
+        val doneAssets = java.util.concurrent.atomic.AtomicInteger(0)
         coroutineScope {
             objects.map { obj ->
                 async {
@@ -175,9 +180,9 @@ class MojangAndNeoForgeInstaller(
                         val target = SafePaths.resolveWithinRoot(paths.assetsDir.resolve("objects"), "$prefix/${obj.hash}")
                         val url = "$resourcesBaseUrl/$prefix/${obj.hash}"
                         downloadIfMissingOrInvalidHash(url, target, expectedSha1 = obj.hash)
-                        doneAssets++
-                        if (doneAssets % 25 == 0 || doneAssets == objects.size) {
-                            onProgress(RuntimeInstallProgress("Installing Minecraft assets", doneAssets, objects.size))
+                        val completed = doneAssets.incrementAndGet()
+                        if (completed % 25 == 0 || completed == objects.size) {
+                            onProgress(RuntimeInstallProgress("Installing Minecraft assets", completed, objects.size))
                         }
                     }
                 }
@@ -321,6 +326,7 @@ class MojangAndNeoForgeInstaller(
         target: Path,
         expectedSha1: String? = null,
         expectedSha256: String? = null,
+        maxBytes: Long = 512L * 1024 * 1024,
     ) {
         originPolicy.validateUrl(url)
         if (Files.isRegularFile(target)) {
@@ -331,26 +337,52 @@ class MojangAndNeoForgeInstaller(
             }
         }
         Files.createDirectories(target.parent)
-        val resp = httpClient.get(url)
-        if (!resp.status.isSuccess()) {
-            throw IOException("Failed downloading $url (HTTP ${resp.status.value})")
-        }
-        val bytes = resp.bodyAsBytes()
-        if (expectedSha256 != null) {
-            val actual = hashBytes(bytes, "SHA-256")
-            if (!actual.equals(expectedSha256, ignoreCase = true)) {
-                throw SecurityException("SHA-256 mismatch for $url: expected $expectedSha256, got $actual")
+        val tmp = Files.createTempFile(target.parent, ".dl-", ".tmp")
+        try {
+            val resp = httpClient.get(url)
+            if (!resp.status.isSuccess()) {
+                throw IOException("Failed downloading $url (HTTP ${resp.status.value})")
             }
-        }
-        if (expectedSha1 != null) {
-            val actual = sha1Bytes(bytes)
-            if (!actual.equals(expectedSha1, ignoreCase = true)) {
-                throw SecurityException("SHA-1 mismatch for $url: expected $expectedSha1, got $actual")
+            val sha1Md = if (expectedSha1 != null) MessageDigest.getInstance("SHA-1") else null
+            val sha256Md = if (expectedSha256 != null) MessageDigest.getInstance("SHA-256") else null
+            val channel = resp.bodyAsChannel()
+            val buf = ByteArray(32 * 1024)
+            var total = 0L
+            Files.newOutputStream(tmp).use { out ->
+                while (!channel.isClosedForRead) {
+                    coroutineContext.ensureActive()
+                    val read = channel.readAvailable(buf, 0, buf.size)
+                    if (read <= 0) continue
+                    total += read
+                    if (total > maxBytes) {
+                        throw IOException("Download exceeded maximum allowed size ($maxBytes bytes) for $url")
+                    }
+                    sha1Md?.update(buf, 0, read)
+                    sha256Md?.update(buf, 0, read)
+                    out.write(buf, 0, read)
+                }
             }
+            if (expectedSha256 != null && sha256Md != null) {
+                val actual = sha256Md.digest().joinToString("") { "%02x".format(it) }
+                if (!actual.equals(expectedSha256, ignoreCase = true)) {
+                    throw SecurityException("SHA-256 mismatch for $url: expected $expectedSha256, got $actual")
+                }
+            }
+            if (expectedSha1 != null && sha1Md != null) {
+                val actual = sha1Md.digest().joinToString("") { "%02x".format(it) }
+                if (!actual.equals(expectedSha1, ignoreCase = true)) {
+                    throw SecurityException("SHA-1 mismatch for $url: expected $expectedSha1, got $actual")
+                }
+            }
+            try {
+                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (e: Exception) {
+            runCatching { Files.deleteIfExists(tmp) }
+            throw e
         }
-        val tmp = target.parent.resolve("${target.fileName}.tmp")
-        Files.write(tmp, bytes)
-        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
     }
 
     private fun hashFile(path: Path, algorithm: String): String {

@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.network
 
 import au.galaxynexus.createmon.api.EdgeProxyState
@@ -103,8 +107,9 @@ class NetworkRoutingEngine(
             )
         }
 
+        val cacheKey = "${endpoint.id}@${endpoint.host.lowercase()}:${endpoint.port}"
         if (!forceRefresh) {
-            val cached = probeCache[endpoint.id]
+            val cached = probeCache[cacheKey]
             if (cached != null && (now - cached.probedAtEpochSeconds) < cacheTtlSeconds) {
                 return cached
             }
@@ -142,7 +147,10 @@ class NetworkRoutingEngine(
             errorReason = if (samples.isEmpty()) lastError else null,
             probedAtEpochSeconds = now,
         )
-        probeCache[endpoint.id] = result
+        if (probeCache.size >= MAX_CACHE_ENTRIES) {
+            probeCache.entries.removeIf { (_, v) -> (now - v.probedAtEpochSeconds) >= cacheTtlSeconds }
+        }
+        probeCache[cacheKey] = result
         logger.debug(
             "Probed endpoint {} ({}:{}): reachable={}, median={}ms, loss={}%",
             endpoint.id,
@@ -197,16 +205,14 @@ class NetworkRoutingEngine(
         }
 
         // If the authoritative platform API confirms the Brisbane game server is offline/in maintenance,
-        // avoid triggering unnecessary AWS edge proxy failovers.
+        // skip unnecessary TCP probing and avoid triggering AWS edge proxy failovers.
         if (knownGameServerOnline == false) {
-            val probes = probeAll(endpoints, forceRefresh)
-            val directProbe = probes.firstOrNull { it.endpoint.isDirect }
             return RouteRecommendation(
                 selectedEndpoint = null,
                 reason = RouteReason.GAME_SERVER_OFFLINE,
                 summary = "The Createmon game server is currently offline or in maintenance. Edge proxy failover is paused.",
-                directProbe = directProbe,
-                allProbes = probes,
+                directProbe = null,
+                allProbes = emptyList(),
                 requiresProxyActivation = false,
             )
         }
@@ -312,5 +318,9 @@ class NetworkRoutingEngine(
 
     fun clearCache() {
         probeCache.clear()
+    }
+
+    companion object {
+        private const val MAX_CACHE_ENTRIES: Int = 256
     }
 }

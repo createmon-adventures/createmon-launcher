@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.updater
 
 import au.galaxynexus.createmon.core.manifest.DownloadSource
@@ -181,6 +185,7 @@ class SelfUpdateService(
         envelope: SignedLauncherUpdateEnvelope,
         policy: LauncherUpdateTrustPolicy,
         nowEpochSeconds: Long = Instant.now().epochSecond,
+        expectedChannel: ReleaseChannel? = null,
     ): LauncherUpdateVerificationResult {
         if (policy.signatureThreshold < 1) {
             return LauncherUpdateVerificationResult.Rejected("Invalid trust policy threshold.")
@@ -217,6 +222,11 @@ class SelfUpdateService(
         if (manifest.schemaVersion != 1) {
             return LauncherUpdateVerificationResult.Rejected("Unsupported update schema version: ${manifest.schemaVersion}")
         }
+        if (expectedChannel != null && manifest.channel != expectedChannel) {
+            return LauncherUpdateVerificationResult.Rejected(
+                "Launcher update channel mismatch: expected '${expectedChannel.id}', got '${manifest.channel.id}'.",
+            )
+        }
         if (manifest.expiresAtEpochSeconds <= nowEpochSeconds) {
             return LauncherUpdateVerificationResult.Rejected("Launcher update manifest has expired.")
         }
@@ -243,10 +253,7 @@ class SelfUpdateService(
                 return LauncherUpdateVerificationResult.Rejected("Artifact ${artifact.fileName} has no download URLs.")
             }
             for (url in artifact.downloadUrls) {
-                val isHttps = url.startsWith("https://", ignoreCase = true)
-                val isAllowedLocal = policy.allowInsecureLocalUrls &&
-                    (url.startsWith("http://127.0.0.1", ignoreCase = true) || url.startsWith("http://localhost", ignoreCase = true))
-                if (!isHttps && !isAllowedLocal) {
+                if (!isAllowedUpdateUrl(url, policy.allowInsecureLocalUrls)) {
                     return LauncherUpdateVerificationResult.Rejected("Rejected non-HTTPS launcher update URL: $url")
                 }
             }
@@ -264,8 +271,9 @@ class SelfUpdateService(
         policy: LauncherUpdateTrustPolicy,
         platform: LauncherUpdatePlatform = LauncherUpdatePlatform.detectCurrent(),
         nowEpochSeconds: Long = Instant.now().epochSecond,
+        expectedChannel: ReleaseChannel? = null,
     ): LauncherUpdateCheckResult {
-        val verified = when (val result = verifySignedUpdateManifest(envelope, policy, nowEpochSeconds)) {
+        val verified = when (val result = verifySignedUpdateManifest(envelope, policy, nowEpochSeconds, expectedChannel)) {
             is LauncherUpdateVerificationResult.Verified -> result.manifest
             is LauncherUpdateVerificationResult.Rejected -> return LauncherUpdateCheckResult.RejectedOrFailed(result.reason)
         }
@@ -296,10 +304,7 @@ class SelfUpdateService(
         if (policy.trustedKeys.none { !it.revoked } || policy.signatureThreshold < 1) {
             return LauncherUpdateCheckResult.NotConfigured
         }
-        val isHttps = rawBase.startsWith("https://", ignoreCase = true)
-        val isAllowedLocal = policy.allowInsecureLocalUrls &&
-            (rawBase.startsWith("http://127.0.0.1", ignoreCase = true) || rawBase.startsWith("http://localhost", ignoreCase = true))
-        if (!isHttps && !isAllowedLocal) {
+        if (!isAllowedUpdateUrl(rawBase, policy.allowInsecureLocalUrls)) {
             return LauncherUpdateCheckResult.RejectedOrFailed("Rejected non-HTTPS launcher update feed URL.")
         }
 
@@ -311,12 +316,33 @@ class SelfUpdateService(
                     return@withContext LauncherUpdateCheckResult.RejectedOrFailed("Update feed returned HTTP ${resp.status.value}")
                 }
                 val envelope = canonicalJson.decodeFromString<SignedLauncherUpdateEnvelope>(resp.bodyAsText())
-                evaluateUpdate(currentLauncherVersion, envelope, policy, platform)
+                evaluateUpdate(
+                    currentLauncherVersion = currentLauncherVersion,
+                    envelope = envelope,
+                    policy = policy,
+                    platform = platform,
+                    expectedChannel = channel,
+                )
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (e: Exception) {
-                logger.warn("Unable to check for launcher updates: {}", e.message)
-                LauncherUpdateCheckResult.RejectedOrFailed(e.message ?: "Unable to reach launcher update feed")
+                val safeMsg = au.galaxynexus.createmon.core.security.LogRedactor.redact(
+                    e.message ?: "Unable to reach launcher update feed"
+                )
+                logger.warn("Unable to check for launcher updates: {}", safeMsg)
+                LauncherUpdateCheckResult.RejectedOrFailed(safeMsg)
             }
         }
+    }
+
+    private fun isAllowedUpdateUrl(rawUrl: String, allowInsecureLocalUrls: Boolean): Boolean {
+        val uri = runCatching { java.net.URI(rawUrl) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        if (uri.userInfo != null) return false
+        if (scheme == "https") return true
+        val isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+        return allowInsecureLocalUrls && scheme == "http" && isLoopback
     }
 
     suspend fun stageVerifiedUpdate(
@@ -369,6 +395,7 @@ class SelfUpdateService(
 
     companion object {
         fun createDefaultHttpClient(): HttpClient = HttpClient(CIO) {
+            followRedirects = false
             install(HttpTimeout) {
                 connectTimeoutMillis = 8_000
                 socketTimeoutMillis = 15_000

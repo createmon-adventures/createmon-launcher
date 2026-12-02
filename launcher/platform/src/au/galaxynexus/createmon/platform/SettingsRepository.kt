@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.platform
 
 import au.galaxynexus.createmon.core.model.LauncherSettings
@@ -120,24 +124,44 @@ class SettingsRepository(
 
     private fun writeAtomically(value: LauncherSettings) {
         val encoded = json.encodeToString(value)
-        val tempFile = configDir.resolve("$fileName.${ProcessHandle.current().pid()}.tmp")
-        Files.writeString(
-            tempFile,
-            encoded,
-            StandardCharsets.UTF_8,
-            StandardOpenOption.CREATE,
-            StandardOpenOption.TRUNCATE_EXISTING,
-            StandardOpenOption.WRITE,
-        )
+        val tempFile = Files.createTempFile(configDir, ".$fileName.", ".tmp")
         try {
-            Files.move(
+            Files.writeString(
                 tempFile,
-                settingsFile,
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING,
+                encoded,
+                StandardCharsets.UTF_8,
+                StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE,
             )
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(tempFile, settingsFile, StandardCopyOption.REPLACE_EXISTING)
+            moveWithWindowsRetry(tempFile, settingsFile)
+        } catch (e: Exception) {
+            runCatching { Files.deleteIfExists(tempFile) }
+            throw e
         }
+    }
+
+    private fun moveWithWindowsRetry(source: Path, target: Path) {
+        var lastAccessDenied: java.nio.file.AccessDeniedException? = null
+        for (attempt in 1..5) {
+            try {
+                try {
+                    Files.move(
+                        source,
+                        target,
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(source, target, StandardCopyOption.REPLACE_EXISTING)
+                }
+                return
+            } catch (e: java.nio.file.AccessDeniedException) {
+                lastAccessDenied = e
+                if (attempt < 5) {
+                    Thread.sleep(25L * attempt)
+                }
+            }
+        }
+        throw lastAccessDenied ?: IllegalStateException("Failed to move settings file into place")
     }
 }

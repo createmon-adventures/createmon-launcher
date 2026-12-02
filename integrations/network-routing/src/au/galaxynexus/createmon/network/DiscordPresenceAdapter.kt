@@ -1,5 +1,10 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.network
 
+import au.galaxynexus.createmon.core.security.LogRedactor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,9 +19,15 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.slf4j.LoggerFactory
 import java.io.RandomAccessFile
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.SocketChannel
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
 import java.util.UUID
 
 sealed interface DiscordPresenceStatus {
@@ -26,12 +37,49 @@ sealed interface DiscordPresenceStatus {
     data class Connected(val details: String, val state: String) : DiscordPresenceStatus
 }
 
+private interface DiscordIpcTransport : AutoCloseable {
+    fun writeAll(header: ByteArray, body: ByteArray)
+}
+
+private class WindowsPipeTransport(
+    private val raf: RandomAccessFile,
+) : DiscordIpcTransport {
+    override fun writeAll(header: ByteArray, body: ByteArray) {
+        raf.write(header)
+        raf.write(body)
+    }
+
+    override fun close() {
+        raf.close()
+    }
+}
+
+private class UnixSocketTransport(
+    private val channel: SocketChannel,
+) : DiscordIpcTransport {
+    override fun writeAll(header: ByteArray, body: ByteArray) {
+        val combined = ByteBuffer.allocate(header.size + body.size)
+        combined.put(header)
+        combined.put(body)
+        combined.flip()
+        while (combined.hasRemaining()) {
+            channel.write(combined)
+        }
+    }
+
+    override fun close() {
+        channel.close()
+    }
+}
+
 /**
  * Optional, privacy-respecting Discord Rich Presence IPC adapter.
  *
- * - Strictly opt-in via [PrivacySettings.discordRichPresenceEnabled].
+ * - Strictly opt-in via `PrivacySettings.discordRichPresenceEnabled` (disabled by default).
  * - Uses the official Createmon Adventures Discord Application ID (`1574893413541613799`) by default,
  *   overridable via `CREATEMON_DISCORD_APP_ID`.
+ * - Supports Windows named pipes (`\\.\pipe\discord-ipc-0..9`) and Linux/macOS Unix domain sockets
+ *   (`discord-ipc-0..9` via JDK 21 `StandardProtocolFamily.UNIX`) without extra native dependencies.
  * - Never blocks the UI thread or Minecraft launch; applies a bounded retry cooldown and gracefully
  *   degrades to [DiscordPresenceStatus.DiscordNotRunning] when Discord is absent or closed.
  */
@@ -50,12 +98,13 @@ class DiscordPresenceAdapter(
     private val logger = LoggerFactory.getLogger(DiscordPresenceAdapter::class.java)
     private val json = Json { encodeDefaults = true }
     private val ipcMutex = Mutex()
+    private val transportLock = Any()
 
     private val _status = MutableStateFlow<DiscordPresenceStatus>(DiscordPresenceStatus.DisabledByUser)
     val status: StateFlow<DiscordPresenceStatus> = _status.asStateFlow()
 
     @Volatile
-    private var pipe: RandomAccessFile? = null
+    private var transport: DiscordIpcTransport? = null
 
     @Volatile
     private var nextReconnectAllowedAtMillis: Long = 0L
@@ -81,19 +130,21 @@ class DiscordPresenceAdapter(
             }
 
             val now = clockMillis()
-            if (pipe == null && now < nextReconnectAllowedAtMillis) {
+            if (transport == null && now < nextReconnectAllowedAtMillis) {
                 _status.value = DiscordPresenceStatus.DiscordNotRunning
                 return@withContext
             }
 
             try {
-                val activePipe = pipe ?: openWindowsPipeAndHandshake(appId)
-                if (activePipe == null) {
+                val active = transport ?: openTransportAndHandshake(appId)
+                if (active == null) {
                     nextReconnectAllowedAtMillis = now + failureCooldownMillis
                     _status.value = DiscordPresenceStatus.DiscordNotRunning
                     return@withContext
                 }
-                pipe = activePipe
+                synchronized(transportLock) {
+                    transport = active
+                }
                 nextReconnectAllowedAtMillis = 0L
 
                 val payload = buildJsonObject {
@@ -112,10 +163,13 @@ class DiscordPresenceAdapter(
                         }
                     }
                 }
-                writeFrame(activePipe, opcode = 1, json.encodeToString(payload))
+                writeFrame(active, opcode = 1, json.encodeToString(payload))
                 _status.value = DiscordPresenceStatus.Connected(details = details, state = state)
             } catch (e: Exception) {
-                logger.debug("Discord IPC unavailable ({}); continuing without Rich Presence", e.message)
+                logger.debug(
+                    "Discord IPC unavailable ({}); continuing without Rich Presence",
+                    LogRedactor.redact(e.message ?: e::class.simpleName.orEmpty()),
+                )
                 disconnectInternal()
                 nextReconnectAllowedAtMillis = now + failureCooldownMillis
                 _status.value = DiscordPresenceStatus.DiscordNotRunning
@@ -123,42 +177,88 @@ class DiscordPresenceAdapter(
         }
     }
 
-    private fun openWindowsPipeAndHandshake(appId: String): RandomAccessFile? {
+    private fun openTransportAndHandshake(appId: String): DiscordIpcTransport? {
         val os = System.getProperty("os.name").lowercase()
-        if (!os.contains("win")) {
-            // Unix domain socket IPC can be added alongside macOS/Linux validation; return cleanly when absent.
-            return null
+        return if (os.contains("win")) {
+            openWindowsPipeAndHandshake(appId)
+        } else {
+            openUnixSocketAndHandshake(appId)
         }
+    }
 
+    private fun openWindowsPipeAndHandshake(appId: String): DiscordIpcTransport? {
         for (index in 0..9) {
             val candidate = "\\\\.\\pipe\\discord-ipc-$index"
+            var opened: WindowsPipeTransport? = null
             try {
-                val raf = RandomAccessFile(candidate, "rw")
+                opened = WindowsPipeTransport(RandomAccessFile(candidate, "rw"))
                 val handshake = buildJsonObject {
                     put("v", 1)
                     put("client_id", appId)
                 }
-                writeFrame(raf, opcode = 0, json.encodeToString(handshake))
-                return raf
+                writeFrame(opened, opcode = 0, json.encodeToString(handshake))
+                return opened
             } catch (_: Exception) {
-                // Try next Discord IPC slot
+                runCatching { opened?.close() }
             }
         }
         return null
     }
 
-    private fun writeFrame(raf: RandomAccessFile, opcode: Int, payloadJson: String) {
+    private fun openUnixSocketAndHandshake(appId: String): DiscordIpcTransport? {
+        val candidateDirs = listOfNotNull(
+            System.getenv("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() },
+            System.getenv("TMPDIR")?.takeIf { it.isNotBlank() },
+            System.getenv("TMP")?.takeIf { it.isNotBlank() },
+            System.getenv("TEMP")?.takeIf { it.isNotBlank() },
+            "/tmp",
+        ).distinct().flatMap { base ->
+            listOf(
+                Paths.get(base),
+                Paths.get(base, "app", "com.discordapp.Discord"),
+                Paths.get(base, "snap.discord"),
+            )
+        }
+
+        for (dir in candidateDirs) {
+            if (!Files.isDirectory(dir)) continue
+            for (index in 0..9) {
+                val socketPath: Path = dir.resolve("discord-ipc-$index")
+                if (!Files.exists(socketPath)) continue
+                var opened: UnixSocketTransport? = null
+                try {
+                    val channel = SocketChannel.open(StandardProtocolFamily.UNIX)
+                    channel.connect(UnixDomainSocketAddress.of(socketPath))
+                    opened = UnixSocketTransport(channel)
+                    val handshake = buildJsonObject {
+                        put("v", 1)
+                        put("client_id", appId)
+                    }
+                    writeFrame(opened, opcode = 0, json.encodeToString(handshake))
+                    return opened
+                } catch (_: Exception) {
+                    runCatching { opened?.close() }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun writeFrame(target: DiscordIpcTransport, opcode: Int, payloadJson: String) {
         val bytes = payloadJson.toByteArray(StandardCharsets.UTF_8)
         val header = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
             .putInt(opcode)
             .putInt(bytes.size)
             .array()
-        raf.write(header)
-        raf.write(bytes)
+        target.writeAll(header, bytes)
     }
 
     private fun clearAndDisconnectInternal() {
-        val active = pipe
+        val active = synchronized(transportLock) {
+            val current = transport
+            transport = null
+            current
+        }
         if (active != null) {
             runCatching {
                 val clearPayload = buildJsonObject {
@@ -171,16 +271,20 @@ class DiscordPresenceAdapter(
                 }
                 writeFrame(active, opcode = 1, json.encodeToString(clearPayload))
             }
+            runCatching { active.close() }
         }
-        disconnectInternal()
     }
 
     private fun disconnectInternal() {
-        runCatching { pipe?.close() }
-        pipe = null
+        val active = synchronized(transportLock) {
+            val current = transport
+            transport = null
+            current
+        }
+        runCatching { active?.close() }
     }
 
     override fun close() {
-        clearAndDisconnectInternal()
+        disconnectInternal()
     }
 }
