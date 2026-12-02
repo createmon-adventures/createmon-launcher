@@ -1,0 +1,21 @@
+product: jvm/lib
+
+dependencies:
+  - //core
+  - //launcher/platform
+  - //launcher/distribution
+  - $kotlin.serialization.json
+  - $libs.kotlinx.coroutines.core
+  - $libs.logback.classic
+  - $ktor.client.core
+  - $ktor.client.cio
+
+test-dependencies:
+  - $libs.kotlinx.coroutines.test
+
+settings:
+  ktor:
+    enabled: true
+    version: 3.6.1
+  kotlin:
+    serialization: enabled

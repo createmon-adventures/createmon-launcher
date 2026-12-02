@@ -1,0 +1,44 @@
+# Build outputs and caches
+build/
+.gradle/
+.kotlin/
+.amper/
+out/
+
+# IDE metadata
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Credentials, signing material, and local overrides
+.env
+.env.*
+local.properties
+*.key
+*.pem
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.dpapi
+/credentials/
+/vault/
+
+# Runtime launcher state, logs, caches, and diagnostics
+/logs/
+/crash-reports/
+/instances/
+/runtimes/
+/cache/
+*.tmp
+*.part
+*.log
+support-bundle-*.zip

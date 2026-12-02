@@ -1,0 +1,17 @@
+modules:
+  - app/androidApp
+  - app/desktopApp
+  - app/iosApp
+  - app/shared
+  - app/webApp
+  - core
+  - design-system
+  - integrations/createmon-api
+  - integrations/network-routing
+  - launcher/authentication
+  - launcher/distribution
+  - launcher/minecraft
+  - launcher/platform
+  - launcher/updater
+  - server
+  - tools/manifest-generator

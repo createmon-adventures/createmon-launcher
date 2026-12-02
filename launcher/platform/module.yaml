@@ -1,0 +1,15 @@
+product: jvm/lib
+
+dependencies:
+  - //core
+  - $kotlin.serialization.json
+  - $libs.kotlinx.coroutines.core
+  - $libs.logback.classic
+  - $libs.oshi.core
+
+test-dependencies:
+  - $libs.kotlinx.coroutines.test
+
+settings:
+  kotlin:
+    serialization: enabled

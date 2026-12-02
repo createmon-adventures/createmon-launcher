@@ -1,0 +1,33 @@
+# Enforce consistent line endings across Windows, macOS, and Linux
+* text=auto
+
+# Source, configuration, and documentation — LF
+*.kt text eol=lf
+*.kts text eol=lf
+*.java text eol=lf
+*.swift text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.xml text eol=lf
+*.md text eol=lf
+*.sh text eol=lf
+kotlin text eol=lf
+*.pro text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+
+# Windows scripts — CRLF
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.icns binary
+*.jar binary
+*.zip binary

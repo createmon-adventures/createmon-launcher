@@ -1,0 +1,38 @@
+product: jvm/app
+
+dependencies:
+  - //core
+  - //design-system
+  - //integrations/createmon-api
+  - //integrations/network-routing
+  - //launcher/authentication
+  - //launcher/distribution
+  - //launcher/minecraft
+  - //launcher/platform
+  - //launcher/updater
+  - $compose.runtime
+  - $compose.foundation
+  - $compose.material3
+  - $compose.ui
+  - $compose.components.resources
+  - $compose.desktop.currentOs
+  - $compose.preview
+  - $compose.hotReload.runtimeApi
+  - $kotlin.serialization.json
+  - $libs.kotlinx.coroutines.core
+  - $libs.kotlinx.coroutines.swing
+  - $libs.logback.classic
+
+test-dependencies:
+  - $libs.kotlinx.coroutines.test
+
+settings:
+  compose:
+    enabled: true
+    resources:
+      packageName: au.galaxynexus.createmon.desktop.resources
+      exposedAccessors: true
+  kotlin:
+    serialization: enabled
+  jvm:
+    mainClass: au.galaxynexus.createmon.MainKt

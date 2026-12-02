@@ -1,0 +1,17 @@
+product: jvm/app
+
+dependencies:
+  - //core
+  - $ktor.server.core
+  - $ktor.server.netty
+  - $libs.logback.classic
+
+settings:
+  ktor:
+    enabled: true
+    version: 3.6.1
+  jvm:
+    mainClass: au.galaxynexus.createmon.server.ApplicationKt
+
+test-dependencies:
+  - $ktor.server.testHost

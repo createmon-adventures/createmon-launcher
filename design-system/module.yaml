@@ -1,0 +1,14 @@
+product: jvm/lib
+
+dependencies:
+  - //core
+  - $compose.runtime
+  - $compose.foundation
+  - $compose.material3
+  - $compose.ui
+  - $compose.components.resources
+  - $compose.desktop.common
+
+settings:
+  compose:
+    enabled: true

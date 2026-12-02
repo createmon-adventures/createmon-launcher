@@ -1,0 +1,16 @@
+product: jvm/app
+
+dependencies:
+  - //core
+  - //launcher/platform
+  - //launcher/distribution
+  - //integrations/createmon-api
+  - $kotlin.serialization.json
+  - $libs.kotlinx.coroutines.core
+  - $libs.logback.classic
+
+settings:
+  kotlin:
+    serialization: enabled
+  jvm:
+    mainClass: au.galaxynexus.createmon.tools.manifestgen.MainKt
