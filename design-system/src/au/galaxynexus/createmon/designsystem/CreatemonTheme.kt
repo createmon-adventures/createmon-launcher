@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.designsystem
 
 import androidx.compose.material3.MaterialTheme
@@ -39,7 +43,7 @@ data class CreatemonColorPalette(
     // Text hierarchy
     val textPrimary: Color = Color(0xFFF4F4F5),
     val textSecondary: Color = Color(0xFFA1A1AA),
-    val textMuted: Color = Color(0xFF71717A),
+    val textMuted: Color = Color(0xFF8E929B),
 
     // Primary accent (Mint)
     val accent: Color = Color(0xFF43E6B5),
@@ -153,26 +157,28 @@ fun CreatemonTheme(
     palette: CreatemonColorPalette = CreatemonColorPalette(),
     content: @Composable () -> Unit,
 ) {
-    val materialScheme = darkColorScheme(
-        primary = palette.accent,
-        onPrimary = palette.onAccent,
-        primaryContainer = palette.accentSubtle,
-        onPrimaryContainer = palette.accent,
-        secondary = palette.brandSky,
-        onSecondary = Color(0xFF0A1624),
-        tertiary = palette.brandGold,
-        onTertiary = Color(0xFF1F1606),
-        background = palette.background,
-        onBackground = palette.textPrimary,
-        surface = palette.navigation,
-        onSurface = palette.textPrimary,
-        surfaceVariant = palette.surfaceElevated,
-        onSurfaceVariant = palette.textSecondary,
-        outline = palette.border,
-        outlineVariant = palette.borderSubtle,
-        error = palette.danger,
-        onError = Color(0xFF280B0A),
-    )
+    val materialScheme = androidx.compose.runtime.remember(palette) {
+        darkColorScheme(
+            primary = palette.accent,
+            onPrimary = palette.onAccent,
+            primaryContainer = palette.accentSubtle,
+            onPrimaryContainer = palette.accent,
+            secondary = palette.brandSky,
+            onSecondary = Color(0xFF0A1624),
+            tertiary = palette.brandGold,
+            onTertiary = Color(0xFF1F1606),
+            background = palette.background,
+            onBackground = palette.textPrimary,
+            surface = palette.navigation,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.surfaceElevated,
+            onSurfaceVariant = palette.textSecondary,
+            outline = palette.border,
+            outlineVariant = palette.borderSubtle,
+            error = palette.danger,
+            onError = Color(0xFF280B0A),
+        )
+    }
 
     CompositionLocalProvider(LocalCreatemonColors provides palette) {
         MaterialTheme(

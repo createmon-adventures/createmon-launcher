@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.designsystem
 
 import androidx.compose.foundation.BorderStroke
@@ -32,6 +36,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -56,8 +62,10 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -330,12 +338,13 @@ fun LauncherCheckbox(
             .hoverable(interactionSource = interactionSource, enabled = enabled)
             .focusable(enabled = enabled, interactionSource = interactionSource)
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-            .clickable(
+            .toggleable(
+                value = checked,
                 enabled = enabled,
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Checkbox,
-                onClick = { onCheckedChange(!checked) },
+                onValueChange = onCheckedChange,
             )
             .semantics {
                 if (contentDescription != null) this.contentDescription = contentDescription
@@ -417,6 +426,7 @@ fun <T> LauncherDropdown(
     modifier: Modifier = Modifier,
     secondaryLabel: String? = null,
     enabled: Boolean = true,
+    selectedValue: T? = null,
 ) {
     val colors = CreatemonTheme.colors
     var expanded by remember { mutableStateOf(false) }
@@ -481,9 +491,10 @@ fun <T> LauncherDropdown(
             onDismissRequest = { expanded = false },
         ) {
             options.forEach { (value, label) ->
+                val isSelected = if (selectedValue != null) value == selectedValue else label == selectedLabel
                 LauncherMenuItem(
                     text = label,
-                    selected = label == selectedLabel,
+                    selected = isSelected,
                     onClick = {
                         expanded = false
                         onSelect(value)
@@ -529,9 +540,10 @@ fun LauncherMenuItem(
     val colors = CreatemonTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
+    val focused by interactionSource.collectIsFocusedAsState()
 
     val bg = when {
-        hovered && enabled -> colors.surfaceHover
+        (hovered || focused) && enabled -> colors.surfaceHover
         selected -> colors.surfaceSelected
         else -> Color.Transparent
     }
@@ -547,6 +559,7 @@ fun LauncherMenuItem(
             .fillMaxWidth()
             .background(bg)
             .hoverable(interactionSource = interactionSource, enabled = enabled)
+            .focusable(enabled = enabled, interactionSource = interactionSource)
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .clickable(
                 enabled = enabled,
@@ -623,7 +636,8 @@ fun LauncherNavigationItem(
             .hoverable(interactionSource = interactionSource)
             .focusable(interactionSource = interactionSource)
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(
+            .selectable(
+                selected = selected,
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Tab,
@@ -857,6 +871,7 @@ fun LauncherSlider(
     val colors = CreatemonTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
+    val focused by interactionSource.collectIsFocusedAsState()
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
     var trackWidthPx by remember { mutableStateOf(1f) }
@@ -871,6 +886,13 @@ fun LauncherSlider(
             .fillMaxWidth()
             .height(24.dp)
             .hoverable(interactionSource = interactionSource, enabled = enabled)
+            .focusable(enabled = enabled, interactionSource = interactionSource)
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(
+                    current = value.coerceIn(valueRange.start, valueRange.endInclusive),
+                    range = valueRange,
+                )
+            }
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .onSizeChanged { size ->
                 trackWidthPx = size.width.toFloat().coerceAtLeast(1f)
@@ -908,7 +930,7 @@ fun LauncherSlider(
         )
         // Crisp desktop circular thumb
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val thumbSize = if (hovered && enabled) 15.dp else 13.dp
+            val thumbSize = if ((hovered || focused) && enabled) 15.dp else 13.dp
             val travel = (maxWidth - thumbSize).coerceAtLeast(0.dp)
             Box(
                 modifier = Modifier
@@ -916,7 +938,11 @@ fun LauncherSlider(
                     .size(thumbSize)
                     .clip(CircleShape)
                     .background(if (enabled) colors.textPrimary else colors.textMuted)
-                    .border(2.dp, if (enabled) colors.accent else colors.border, CircleShape),
+                    .border(
+                        width = if (focused && enabled) 2.5.dp else 2.dp,
+                        color = if (focused && enabled) colors.focusRing else if (enabled) colors.accent else colors.border,
+                        shape = CircleShape,
+                    ),
             )
         }
     }

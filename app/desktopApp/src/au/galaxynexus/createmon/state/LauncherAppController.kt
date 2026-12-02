@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.state
 
 import au.galaxynexus.createmon.api.ApiResult
@@ -114,6 +118,7 @@ class LauncherAppController : AutoCloseable {
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
 
     private var activeScanJob: Job? = null
+    private var activeSignInJob: Job? = null
 
     init {
         LauncherLogging.configure(Paths.get(directories.logsDir), debugEnabled = false)
@@ -335,23 +340,41 @@ class LauncherAppController : AutoCloseable {
             _uiState.update { it.copy(showSignInUnavailableDialog = true) }
             return
         }
-        scope.launch {
-            when (val res = accountManager.signInInteractive()) {
-                is AuthResult.Success -> {
-                    _uiState.update { it.copy(transientMessage = "Signed in as ${res.account.username}") }
-                }
-                is AuthResult.Failure -> {
-                    when (res.error) {
-                        is AuthError.NotConfigured ->
-                            _uiState.update { it.copy(showSignInUnavailableDialog = true) }
-                        is AuthError.AppRegistrationPending ->
-                            _uiState.update { it.copy(showAppApprovalPendingDialog = true) }
-                        else ->
-                            _uiState.update { it.copy(transientMessage = res.error.userMessage) }
+        if (activeSignInJob?.isActive == true) {
+            _uiState.update {
+                it.copy(transientMessage = "Microsoft sign-in is already in progress. Complete it in your browser or cancel.")
+            }
+            return
+        }
+        activeSignInJob = scope.launch {
+            try {
+                when (val res = accountManager.signInInteractive()) {
+                    is AuthResult.Success -> {
+                        _uiState.update { it.copy(transientMessage = "Signed in as ${res.account.username}") }
+                    }
+                    is AuthResult.Failure -> {
+                        when (res.error) {
+                            is AuthError.NotConfigured ->
+                                _uiState.update { it.copy(showSignInUnavailableDialog = true) }
+                            is AuthError.AppRegistrationPending ->
+                                _uiState.update { it.copy(showAppApprovalPendingDialog = true) }
+                            else ->
+                                _uiState.update { it.copy(transientMessage = res.error.userMessage) }
+                        }
                     }
                 }
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(transientMessage = "Microsoft sign-in cancelled.") }
+            } finally {
+                activeSignInJob = null
             }
         }
+    }
+
+    fun cancelSignIn() {
+        activeSignInJob?.cancel()
+        activeSignInJob = null
+        _uiState.update { it.copy(transientMessage = "Microsoft sign-in cancelled.") }
     }
 
     fun dismissSignInUnavailableDialog() {
@@ -373,6 +396,30 @@ class LauncherAppController : AutoCloseable {
             accountManager.logout(uuid)
             _uiState.update { it.copy(transientMessage = "Signed out.") }
         }
+    }
+
+    fun requestClearAllAccounts() {
+        _uiState.update { it.copy(showClearAllAccountsDialog = true) }
+    }
+
+    fun dismissClearAllAccounts() {
+        _uiState.update { it.copy(showClearAllAccountsDialog = false) }
+    }
+
+    fun confirmClearAllAccounts() {
+        _uiState.update { it.copy(showClearAllAccountsDialog = false) }
+        scope.launch {
+            accountManager.clearAllAccounts()
+            _uiState.update { it.copy(transientMessage = "Removed all local accounts and cleared stored credentials.") }
+        }
+    }
+
+    fun currentDownloadOptions(): au.galaxynexus.createmon.distribution.download.DownloadOptions {
+        val dl = _uiState.value.settings.downloads
+        return au.galaxynexus.createmon.distribution.download.DownloadOptions(
+            maxConcurrency = dl.maxConcurrentDownloads.coerceIn(1, 16),
+            bandwidthLimitKbps = dl.bandwidthLimitKbps.coerceAtLeast(0),
+        )
     }
 
     fun stopActiveGame() {

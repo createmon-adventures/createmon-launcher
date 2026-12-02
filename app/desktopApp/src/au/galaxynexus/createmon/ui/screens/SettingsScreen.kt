@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.ui.screens
 
 import androidx.compose.foundation.Image
@@ -72,6 +76,11 @@ fun SettingsScreen(
     state: LauncherUiState,
     onSelectSection: (SettingsSection) -> Unit,
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit,
+    onSignIn: () -> Unit = {},
+    onCancelSignIn: () -> Unit = {},
+    onSelectAccount: (String) -> Unit = {},
+    onLogoutAccount: (String) -> Unit = {},
+    onRequestClearAllAccounts: () -> Unit = {},
     onApplyRecommendedMemory: () -> Unit,
     onRefreshHardware: () -> Unit,
     onRequestChannel: (ReleaseChannel) -> Unit,
@@ -174,6 +183,15 @@ fun SettingsScreen(
                     when (state.selectedSettingsSection) {
                         SettingsSection.GENERAL -> GeneralSection(state, onUpdateSettings)
 
+                        SettingsSection.ACCOUNTS -> AccountsSection(
+                            state = state,
+                            onSignIn = onSignIn,
+                            onCancelSignIn = onCancelSignIn,
+                            onSelectAccount = onSelectAccount,
+                            onLogoutAccount = onLogoutAccount,
+                            onRequestClearAllAccounts = onRequestClearAllAccounts,
+                        )
+
                         SettingsSection.MINECRAFT -> MinecraftSection(
                             state = state,
                             onUpdateSettings = onUpdateSettings,
@@ -208,6 +226,8 @@ fun SettingsScreen(
                             state = state,
                             onUpdateSettings = onUpdateSettings,
                             onOpenDirectory = onOpenDirectory,
+                            onOpenAccounts = { onSelectSection(SettingsSection.ACCOUNTS) },
+                            onRequestClearAllAccounts = onRequestClearAllAccounts,
                         )
 
                         SettingsSection.ADVANCED -> AdvancedSection(
@@ -244,45 +264,13 @@ private fun GeneralSection(
     val g = state.settings.general
     Column(modifier = Modifier.fillMaxWidth()) {
         LauncherSettingsRow(
-            title = "Launch on system startup",
-            description = "Start the launcher automatically when signing into your computer.",
-        ) {
-            LauncherCheckbox(
-                checked = g.launchOnStartup,
-                onCheckedChange = { v -> onUpdateSettings { it.copy(general = it.general.copy(launchOnStartup = v)) } },
-                contentDescription = "Launch on system startup",
-            )
-        }
-
-        LauncherSettingsRow(
-            title = "Minimize to system tray",
-            description = "Keep the launcher tucked into the notification area when minimized.",
-        ) {
-            LauncherCheckbox(
-                checked = g.minimizeToTray,
-                onCheckedChange = { v -> onUpdateSettings { it.copy(general = it.general.copy(minimizeToTray = v)) } },
-                contentDescription = "Minimize to system tray",
-            )
-        }
-
-        LauncherSettingsRow(
-            title = "Desktop notifications",
-            description = "Show a notification when installations or updates complete.",
-        ) {
-            LauncherCheckbox(
-                checked = g.notificationsEnabled,
-                onCheckedChange = { v -> onUpdateSettings { it.copy(general = it.general.copy(notificationsEnabled = v)) } },
-                contentDescription = "Desktop notifications",
-            )
-        }
-
-        LauncherSettingsRow(
             title = "When Minecraft starts",
             description = g.onGameLaunchBehavior.description,
             showDivider = false,
         ) {
             LauncherDropdown(
                 selectedLabel = g.onGameLaunchBehavior.displayName,
+                selectedValue = g.onGameLaunchBehavior,
                 options = OnGameLaunchBehavior.entries.map { it to it.displayName },
                 onSelect = { behavior ->
                     onUpdateSettings { it.copy(general = it.general.copy(onGameLaunchBehavior = behavior)) }
@@ -290,6 +278,143 @@ private fun GeneralSection(
                 modifier = Modifier.width(216.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun AccountsSection(
+    state: LauncherUiState,
+    onSignIn: () -> Unit,
+    onCancelSignIn: () -> Unit,
+    onSelectAccount: (String) -> Unit,
+    onLogoutAccount: (String) -> Unit,
+    onRequestClearAllAccounts: () -> Unit,
+) {
+    val colors = CreatemonTheme.colors
+    val accountState = state.accountState
+    val accounts = accountState.accounts
+    val activeUuid = accountState.activeAccountUuid
+
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LauncherSettingsRow(
+            title = "Microsoft account sign-in",
+            description = if (state.isSigningIn) {
+                accountState.stage.displayName
+            } else {
+                "Sign in via your system browser using Microsoft OAuth 2.0 + PKCE. Requires a legitimate Minecraft: Java Edition licence."
+            },
+        ) {
+            if (state.isSigningIn) {
+                LauncherButton(
+                    text = "Cancel sign-in",
+                    icon = CreatemonIcons.Close,
+                    variant = LauncherButtonVariant.SECONDARY,
+                    onClick = onCancelSignIn,
+                )
+            } else {
+                LauncherButton(
+                    text = if (accounts.isEmpty()) "Sign in with Microsoft" else "Add account",
+                    icon = CreatemonIcons.User,
+                    variant = LauncherButtonVariant.PRIMARY,
+                    onClick = onSignIn,
+                )
+            }
+        }
+
+        accountState.lastError?.let { err ->
+            LauncherStatusText(
+                text = err,
+                tone = LauncherStatusTone.ERROR,
+            )
+        }
+
+        if (accounts.isEmpty()) {
+            Text(
+                text = "No local Minecraft accounts are signed in.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.sidebarSubtle, RoundedCornerShape(4.dp))
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                accounts.forEachIndexed { idx, acct ->
+                    val isActive = acct.uuid == activeUuid
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = acct.username,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.textPrimary,
+                            )
+                            Text(
+                                text = buildString {
+                                    append(if (isActive) "Active account" else "Signed in")
+                                    if (acct.isSessionOnly) append(" · Session-only")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isActive) colors.accent else colors.textSecondary,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!isActive) {
+                                LauncherButton(
+                                    text = "Use",
+                                    variant = LauncherButtonVariant.SECONDARY,
+                                    onClick = { onSelectAccount(acct.uuid) },
+                                )
+                            }
+                            LauncherButton(
+                                text = "Sign out",
+                                variant = LauncherButtonVariant.SUBTLE,
+                                onClick = { onLogoutAccount(acct.uuid) },
+                            )
+                        }
+                    }
+                    if (idx < accounts.lastIndex) {
+                        LauncherDivider()
+                    }
+                }
+            }
+
+            LauncherSettingsRow(
+                title = "Remove all local accounts",
+                description = "Delete all locally listed accounts and wipe stored OAuth and Minecraft tokens from your OS credential vault.",
+                showDivider = false,
+            ) {
+                LauncherButton(
+                    text = "Remove all",
+                    variant = LauncherButtonVariant.DANGER,
+                    onClick = onRequestClearAllAccounts,
+                )
+            }
+        }
+
+        LauncherDivider()
+
+        Text(
+            text = "Credential storage",
+            style = MaterialTheme.typography.titleMedium,
+            color = colors.textPrimary,
+        )
+        FlatKeyValueRow("Vault backend", accountState.vaultBackendName.ifBlank { "System default" })
+        FlatKeyValueRow(
+            "Persistence",
+            if (accountState.isPersistentVaultAvailable) "OS-encrypted persistent vault" else "Session-only memory (no plaintext disk storage)",
+        )
+        FlatKeyValueRow(
+            "Mojang AppID status",
+            "Submitted — approval pending",
+            showDivider = false,
+        )
     }
 }
 
@@ -345,7 +470,9 @@ private fun MinecraftSection(
                 value = game.allocatedMemoryMb.toFloat().coerceIn(2048f, sliderMax),
                 onValueChange = { raw ->
                     val snapped = ((raw / 512f).roundToInt() * 512).coerceIn(2048, sliderMax.toInt())
-                    onUpdateSettings { it.copy(game = it.game.copy(allocatedMemoryMb = snapped)) }
+                    if (snapped != game.allocatedMemoryMb) {
+                        onUpdateSettings { it.copy(game = it.game.copy(allocatedMemoryMb = snapped)) }
+                    }
                 },
                 valueRange = 2048f..sliderMax,
             )
@@ -790,8 +917,11 @@ private fun DownloadsSection(
             LauncherSlider(
                 value = dl.maxConcurrentDownloads.toFloat(),
                 onValueChange = { raw ->
-                    onUpdateSettings {
-                        it.copy(downloads = it.downloads.copy(maxConcurrentDownloads = raw.roundToInt().coerceIn(1, 16)))
+                    val next = raw.roundToInt().coerceIn(1, 16)
+                    if (next != dl.maxConcurrentDownloads) {
+                        onUpdateSettings {
+                            it.copy(downloads = it.downloads.copy(maxConcurrentDownloads = next))
+                        }
                     }
                 },
                 valueRange = 1f..16f,
@@ -814,6 +944,7 @@ private fun DownloadsSection(
         ) {
             LauncherDropdown(
                 selectedLabel = selectedLimit,
+                selectedValue = dl.bandwidthLimitKbps,
                 options = limits,
                 onSelect = { kbps ->
                     onUpdateSettings { it.copy(downloads = it.downloads.copy(bandwidthLimitKbps = kbps)) }
@@ -949,24 +1080,27 @@ private fun PrivacySection(
     state: LauncherUiState,
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit,
     onOpenDirectory: (String) -> Unit,
+    onOpenAccounts: () -> Unit,
+    onRequestClearAllAccounts: () -> Unit,
 ) {
+    val colors = CreatemonTheme.colors
     val priv = state.settings.privacy
 
     Column(modifier = Modifier.fillMaxWidth()) {
         LauncherSettingsRow(
-            title = "Anonymous diagnostics",
-            description = "Off by default. Helps improve launcher stability without collecting personal data.",
+            title = "Telemetry",
+            description = "None — Createmon Adventures Launcher collects no analytics, advertising identifiers, or background telemetry.",
         ) {
-            LauncherCheckbox(
-                checked = priv.anonymousDiagnosticsOptIn,
-                onCheckedChange = { v -> onUpdateSettings { it.copy(privacy = it.privacy.copy(anonymousDiagnosticsOptIn = v)) } },
-                contentDescription = "Anonymous diagnostics",
+            Text(
+                text = "Disabled",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
             )
         }
 
         LauncherSettingsRow(
             title = "Review crash reports before export",
-            description = "Always show every included file before creating a support bundle.",
+            description = "Always show every included file before creating a redacted support bundle.",
         ) {
             LauncherCheckbox(
                 checked = priv.crashReportPromptEnabled,
@@ -978,10 +1112,14 @@ private fun PrivacySection(
         LauncherSettingsRow(
             title = "Discord Rich Presence",
             description = when (val st = state.discordPresenceStatus) {
-                DiscordPresenceStatus.DisabledByUser -> "Show your Createmon Adventures status in Discord while playing."
-                DiscordPresenceStatus.NotConfigured -> "Enabled, waiting for Discord app registration in this build."
-                DiscordPresenceStatus.DiscordNotRunning -> "Enabled. Waiting for the Discord desktop app."
-                is DiscordPresenceStatus.Connected -> "Connected to Discord (${st.details})."
+                DiscordPresenceStatus.DisabledByUser ->
+                    "Off by default. When enabled, sends only \"Createmon Adventures\" and your active release channel to the local Discord desktop client via IPC — never tokens, Microsoft identity, or world saves."
+                DiscordPresenceStatus.NotConfigured ->
+                    "Enabled, waiting for Discord application ID configuration in this build."
+                DiscordPresenceStatus.DiscordNotRunning ->
+                    "Enabled. Waiting for the local Discord desktop app. Only sends game name and release channel."
+                is DiscordPresenceStatus.Connected ->
+                    "Connected to local Discord desktop app (${st.details}). Never sends credentials or account identity."
             },
         ) {
             LauncherCheckbox(
@@ -989,6 +1127,30 @@ private fun PrivacySection(
                 onCheckedChange = { v -> onUpdateSettings { it.copy(privacy = it.privacy.copy(discordRichPresenceEnabled = v)) } },
                 contentDescription = "Discord Rich Presence",
             )
+        }
+
+        LauncherSettingsRow(
+            title = "Accounts & credentials",
+            description = if (state.accountState.accounts.isEmpty()) {
+                "No local Microsoft/Minecraft accounts stored (${state.accountState.vaultBackendName.ifBlank { "System default" }})."
+            } else {
+                "${state.accountState.accounts.size} local account(s) stored using ${state.accountState.vaultBackendName.ifBlank { "System default" }}."
+            },
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LauncherButton(
+                    text = "Manage accounts",
+                    variant = LauncherButtonVariant.SECONDARY,
+                    onClick = onOpenAccounts,
+                )
+                if (state.accountState.accounts.isNotEmpty()) {
+                    LauncherButton(
+                        text = "Remove all",
+                        variant = LauncherButtonVariant.DANGER,
+                        onClick = onRequestClearAllAccounts,
+                    )
+                }
+            }
         }
 
         state.directories?.let { dirs ->
@@ -1311,14 +1473,39 @@ private fun AboutSection(
             }
         }
 
+        LauncherDivider()
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "Open-source licence",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+            )
+            FlatKeyValueRow("Licence", "${LauncherBuildInfo.LICENSE_NAME} (${LauncherBuildInfo.LICENSE_SPDX})")
+            FlatKeyValueRow("Source repository", LauncherBuildInfo.SOURCE_REPOSITORY_URL)
+            FlatKeyValueRow(
+                "Third-party notices",
+                "See LICENSE, THIRD_PARTY_NOTICES.md, and TRADEMARKS.md",
+                showDivider = false,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "This program is free software licensed under the ${LauncherBuildInfo.LICENSE_NAME} (${LauncherBuildInfo.LICENSE_SPDX}). It comes with ABSOLUTELY NO WARRANTY; see the bundled LICENSE file for details.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+        }
+
+        LauncherDivider()
+
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.",
+                text = LauncherBuildInfo.MINECRAFT_DISCLAIMER,
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary,
             )
             Text(
-                text = "Requires a legitimately licensed Minecraft: Java Edition account. Interactive Minecraft Services sign-in is pending Microsoft/Mojang Application ID review.",
+                text = "Requires a legitimately licensed Minecraft: Java Edition account. Interactive Microsoft/Mojang Minecraft Services sign-in is submitted and pending Application ID approval.",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textMuted,
             )

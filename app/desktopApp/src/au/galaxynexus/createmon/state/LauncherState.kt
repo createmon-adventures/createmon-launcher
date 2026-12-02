@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.state
 
 import au.galaxynexus.createmon.api.CommunityEventDto
@@ -5,6 +9,7 @@ import au.galaxynexus.createmon.api.NetworkEndpointDto
 import au.galaxynexus.createmon.api.NewsArticleDto
 import au.galaxynexus.createmon.api.ServerStatusDto
 import au.galaxynexus.createmon.auth.AccountManagerState
+import au.galaxynexus.createmon.auth.AuthStage
 import au.galaxynexus.createmon.core.model.AppDirectories
 import au.galaxynexus.createmon.core.model.GameLifecycleState
 import au.galaxynexus.createmon.core.model.HardwareProfile
@@ -33,6 +38,7 @@ enum class NavDestination(val title: String) {
 
 enum class SettingsSection(val title: String) {
     GENERAL("General"),
+    ACCOUNTS("Accounts"),
     MINECRAFT("Minecraft"),
     INSTALLATIONS("Installations"),
     DOWNLOADS("Downloads"),
@@ -92,6 +98,7 @@ data class LauncherUiState(
     val showSignInUnavailableDialog: Boolean = false,
     val showAppApprovalPendingDialog: Boolean = false,
     val showInstallGuidanceDialog: Boolean = false,
+    val showClearAllAccountsDialog: Boolean = false,
     val supportBundlePreview: SupportBundlePreview? = null,
     val lastExportedBundlePath: String? = null,
     val recentLogs: List<RedactedLogEntry> = emptyList(),
@@ -111,6 +118,11 @@ data class LauncherUiState(
     val isCheckingLauncherUpdate: Boolean = false,
     val launcherUpdateStatus: String = "Up to date check unavailable until update feed is configured",
 ) {
+    val isSigningIn: Boolean
+        get() = accountState.stage != AuthStage.IDLE &&
+            accountState.stage != AuthStage.COMPLETED &&
+            accountState.stage != AuthStage.FAILED
+
     val hasNewsContent: Boolean
         get() = newsArticles.isNotEmpty() || communityEvents.isNotEmpty()
 

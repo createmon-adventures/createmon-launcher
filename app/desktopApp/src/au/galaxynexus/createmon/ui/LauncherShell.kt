@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.ui
 
 import androidx.compose.foundation.Image
@@ -74,8 +78,12 @@ data class LauncherShellCallbacks(
     val onConfirmChannelOptIn: () -> Unit = {},
     val onDismissChannelOptIn: () -> Unit = {},
     val onSignIn: () -> Unit = {},
+    val onCancelSignIn: () -> Unit = {},
     val onSelectAccount: (String) -> Unit = {},
     val onLogoutAccount: (String) -> Unit = {},
+    val onRequestClearAllAccounts: () -> Unit = {},
+    val onConfirmClearAllAccounts: () -> Unit = {},
+    val onDismissClearAllAccounts: () -> Unit = {},
     val onDismissSignInUnavailable: () -> Unit = {},
     val onDismissAppApprovalPending: () -> Unit = {},
     val onDismissInstallGuidance: () -> Unit = {},
@@ -110,8 +118,12 @@ fun CreatemonLauncherApp(controller: LauncherAppController) {
             onConfirmChannelOptIn = controller::confirmChannelOptIn,
             onDismissChannelOptIn = controller::dismissChannelOptIn,
             onSignIn = controller::signInWithMicrosoft,
+            onCancelSignIn = controller::cancelSignIn,
             onSelectAccount = controller::selectActiveAccount,
             onLogoutAccount = controller::logoutAccount,
+            onRequestClearAllAccounts = controller::requestClearAllAccounts,
+            onConfirmClearAllAccounts = controller::confirmClearAllAccounts,
+            onDismissClearAllAccounts = controller::dismissClearAllAccounts,
             onDismissSignInUnavailable = controller::dismissSignInUnavailableDialog,
             onDismissAppApprovalPending = controller::dismissAppApprovalPendingDialog,
             onDismissInstallGuidance = controller::dismissInstallGuidanceDialog,
@@ -158,6 +170,7 @@ fun CreatemonLauncherShell(
                 state = state,
                 onNavigate = callbacks.onNavigate,
                 onSignIn = callbacks.onSignIn,
+                onCancelSignIn = callbacks.onCancelSignIn,
                 onSelectAccount = callbacks.onSelectAccount,
                 onLogoutAccount = callbacks.onLogoutAccount,
                 initialAccountMenuOpen = initialAccountMenuOpen,
@@ -184,6 +197,11 @@ fun CreatemonLauncherShell(
                         state = state,
                         onSelectSection = callbacks.onSelectSettingsSection,
                         onUpdateSettings = callbacks.onUpdateSettings,
+                        onSignIn = callbacks.onSignIn,
+                        onCancelSignIn = callbacks.onCancelSignIn,
+                        onSelectAccount = callbacks.onSelectAccount,
+                        onLogoutAccount = callbacks.onLogoutAccount,
+                        onRequestClearAllAccounts = callbacks.onRequestClearAllAccounts,
                         onApplyRecommendedMemory = callbacks.onApplyRecommendedMemory,
                         onRefreshHardware = callbacks.onRefreshHardware,
                         onRequestChannel = callbacks.onRequestChannel,
@@ -324,6 +342,29 @@ fun CreatemonLauncherShell(
                 )
             }
         }
+        // Modal: Remove all local accounts confirmation
+        if (state.showClearAllAccountsDialog) {
+            LauncherDialog(
+                title = "Remove all local accounts?",
+                onDismissRequest = callbacks.onDismissClearAllAccounts,
+                dismissText = "Cancel",
+                confirmText = "Remove all accounts",
+                confirmVariant = LauncherButtonVariant.DANGER,
+                onConfirm = callbacks.onConfirmClearAllAccounts,
+            ) {
+                Text(
+                    text = "This removes all local Minecraft accounts from Createmon Adventures Launcher and permanently deletes all stored OAuth and Minecraft tokens from your OS credential vault.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textPrimary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Your Microsoft account and Minecraft worlds are unaffected. You can sign in again at any time.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            }
+        }
     }
 }
 
@@ -332,6 +373,7 @@ private fun TopNavigationBar(
     state: LauncherUiState,
     onNavigate: (NavDestination) -> Unit,
     onSignIn: () -> Unit,
+    onCancelSignIn: () -> Unit,
     onSelectAccount: (String) -> Unit,
     onLogoutAccount: (String) -> Unit,
     initialAccountMenuOpen: Boolean = false,
@@ -411,6 +453,7 @@ private fun TopNavigationBar(
             AccountSelector(
                 state = state,
                 onSignIn = onSignIn,
+                onCancelSignIn = onCancelSignIn,
                 onSelectAccount = onSelectAccount,
                 onLogoutAccount = onLogoutAccount,
                 initialMenuOpen = initialAccountMenuOpen,
@@ -430,6 +473,7 @@ private fun TopNavigationBar(
 private fun AccountSelector(
     state: LauncherUiState,
     onSignIn: () -> Unit,
+    onCancelSignIn: () -> Unit,
     onSelectAccount: (String) -> Unit,
     onLogoutAccount: (String) -> Unit,
     initialMenuOpen: Boolean = false,
@@ -439,12 +483,21 @@ private fun AccountSelector(
     val allAccounts = state.accountState.accounts
 
     if (activeAccount == null) {
-        LauncherButton(
-            text = "Sign in",
-            icon = CreatemonIcons.User,
-            variant = LauncherButtonVariant.SUBTLE,
-            onClick = onSignIn,
-        )
+        if (state.isSigningIn) {
+            LauncherButton(
+                text = "Cancel sign-in",
+                icon = CreatemonIcons.Close,
+                variant = LauncherButtonVariant.SECONDARY,
+                onClick = onCancelSignIn,
+            )
+        } else {
+            LauncherButton(
+                text = "Sign in",
+                icon = CreatemonIcons.User,
+                variant = LauncherButtonVariant.SUBTLE,
+                onClick = onSignIn,
+            )
+        }
         return
     }
 
