@@ -1,0 +1,132 @@
+name: Packaging — Manual Native Bundle Verification
+
+# Strictly manual-only until code signing certificates (Authenticode / Apple Developer ID)
+# and Microsoft/Mojang AppID approval are in place. Do not auto-publish unsigned releases.
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Semantic version (e.g. 0.1.0)'
+        required: true
+        default: '0.1.0'
+
+permissions:
+  contents: read
+
+jobs:
+  package-windows:
+    name: Package Windows x64 Installer (Unsigned unless configured)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Verify tests before packaging
+        shell: pwsh
+        run: |
+          .\kotlin.bat test -m core -p jvm
+          .\kotlin.bat test -m platform -m distribution -m authentication -m minecraft -m createmon-api -m network-routing -m updater -m desktopApp
+
+      - name: Validate release version and build Windows installer via jpackage
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          if ($env:RELEASE_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$') {
+            throw "Invalid semantic version: '$env:RELEASE_VERSION'"
+          }
+          .\packaging\build-windows-installer.ps1 -Version $env:RELEASE_VERSION
+
+      - name: Code signing notice
+        shell: pwsh
+        run: |
+          if (-not $env:WINDOWS_SIGNING_CERT_B64) {
+            Write-Warning "WINDOWS_SIGNING_CERT_B64 is not configured; produced installer is UNSIGNED and NOT suitable for public release until signed with an Authenticode certificate."
+          }
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: createmon-launcher-windows-x64
+          path: build/dist/windows/**
+          retention-days: 7
+          if-no-files-found: error
+
+  package-linux:
+    name: Package Linux x64 Bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Validate release version and build Linux package via jpackage
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          if ! [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]; then
+            echo "::error::Invalid semantic version: $RELEASE_VERSION"
+            exit 1
+          fi
+          chmod +x ./kotlin ./packaging/build-linux-package.sh
+          ./packaging/build-linux-package.sh "$RELEASE_VERSION"
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: createmon-launcher-linux-x64
+          path: build/dist/linux/**
+          retention-days: 7
+          if-no-files-found: error
+
+  package-macos:
+    name: Package macOS Bundle (Unsigned unless configured)
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Validate release version and build macOS bundle via jpackage
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          if ! [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]; then
+            echo "::error::Invalid semantic version: $RELEASE_VERSION"
+            exit 1
+          fi
+          chmod +x ./kotlin ./packaging/build-macos-bundle.sh
+          ./packaging/build-macos-bundle.sh "$RELEASE_VERSION"
+
+      - name: Notarization notice
+        run: |
+          if [ -z "${APPLE_DEVELOPER_ID_APP:-}" ]; then
+            echo "::warning::APPLE_DEVELOPER_ID_APP is not configured; produced DMG is UNSIGNED and NOT notarized."
+          fi
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: createmon-launcher-macos
+          path: build/dist/macos/**
+          retention-days: 7
+          if-no-files-found: error

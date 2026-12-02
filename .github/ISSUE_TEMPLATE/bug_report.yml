@@ -1,0 +1,51 @@
+name: Bug Report
+description: Report a defect in the Createmon Adventures Launcher (do not report security vulnerabilities here)
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do NOT report security vulnerabilities, credentials, tokens, or authentication bypasses in public issues.**
+        See [SECURITY.md](../../SECURITY.md) for responsible private disclosure.
+        Also note: Microsoft/Mojang AppID approval is currently pending.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Provide a clear, concise description of the bug.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps to trigger the issue.
+      placeholder: |
+        1. Open launcher
+        2. Navigate to ...
+        3. Click ...
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows 11 (x64)
+        - Windows 10 (x64)
+        - Linux (x64)
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+    validations:
+      required: true
+  - type: input
+    id: java
+    attributes:
+      label: Java Version
+      placeholder: e.g. Eclipse Temurin 21.0.5
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs (optional)
+      description: Only paste redacted output (never include access tokens, refresh tokens, or full user paths).
+      render: text

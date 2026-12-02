@@ -1,0 +1,70 @@
+name: Security — Secret Scanning & Regression Checks
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  schedule:
+    - cron: '0 3 * * 1' # Weekly Monday 03:00 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Note on CodeQL: JetBrains Amper (0.14.1) compiles Kotlin in-process via the Amper JVM wrapper
+# rather than Gradle/Maven/standalone kotlinc invocations supported by CodeQL's java-kotlin
+# extractor. CodeQL is therefore omitted here rather than running a broken extractor; security
+# verification relies on Gitleaks, strict authentication/security regression suites, and
+# dependency graph checks below.
+
+jobs:
+  secret-scan:
+    name: Secret Scanning (Gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  security-regressions:
+    name: Auth, Privacy & Supply-Chain Security Regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Grant execute permission to Kotlin wrapper
+        run: chmod +x ./kotlin
+
+      - name: Run authentication, launch, distribution, privacy, and updater security suites
+        run: |
+          ./kotlin test -m core -p jvm
+          ./kotlin test -m authentication -m distribution -m minecraft -m platform -m updater -m network-routing
+
+      - name: Verify remediated dependency versions (Ktor >= 3.6.1, Logback >= 1.6.8)
+        run: |
+          DEPS="$(./kotlin show dependencies -m authentication -m desktopApp)"
+          echo "$DEPS" | grep -q "io.ktor:ktor-client-core:3.6.1"
+          echo "$DEPS" | grep -q "ch.qos.logback:logback-classic:1.6.8"
+          if echo "$DEPS" | grep -Eq "io\.ktor:.*:3\.6\.0|ch\.qos\.logback:logback-classic:1\.6\.[0-7]([^0-9]|$)"; then
+            echo "::error::Vulnerable Ktor (<3.6.1) or Logback (<1.6.8) version detected in resolved dependency graph."
+            exit 1
+          fi

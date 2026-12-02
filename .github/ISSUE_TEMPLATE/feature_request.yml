@@ -1,0 +1,27 @@
+name: Feature Request
+description: Suggest an improvement to the Createmon Adventures Launcher
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Feature requests must respect the Createmon Promise, player privacy, and Minecraft EULA/Usage Guidelines.
+        Requests for offline/cracked modes or authentication bypasses will be closed.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What player or workflow pain point does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the desired behavior clearly and concisely.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)

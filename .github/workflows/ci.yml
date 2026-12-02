@@ -1,0 +1,60 @@
+name: CI — Build & Verify
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-latest, ubuntu-latest ]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Grant execute permission to Kotlin wrapper (Linux)
+        if: runner.os != 'Windows'
+        run: chmod +x ./kotlin
+
+      - name: Run unit & integration tests across all active JVM modules (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\kotlin.bat test -m core -p jvm
+          .\kotlin.bat test -m platform -m distribution -m authentication -m minecraft -m createmon-api -m network-routing -m updater -m desktopApp
+
+      - name: Run unit & integration tests across all active JVM modules (Linux)
+        if: runner.os != 'Windows'
+        run: |
+          ./kotlin test -m core -p jvm
+          ./kotlin test -m platform -m distribution -m authentication -m minecraft -m createmon-api -m network-routing -m updater -m desktopApp
+
+      - name: Compile desktop application and CLI tools (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\kotlin.bat build -m design-system -m desktopApp -m manifest-generator
+
+      - name: Compile desktop application and CLI tools (Linux)
+        if: runner.os != 'Windows'
+        run: ./kotlin build -m design-system -m desktopApp -m manifest-generator
