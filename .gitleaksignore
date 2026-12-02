@@ -1,0 +1,5 @@
+# Exact commit-scoped false positives verified by manual inspection (plain English prose, not secrets):
+# 1. THIRD_PARTY_NOTICES.md:19 — "OAuth, Mojang/NeoForge/Modrinth downloads"
+bcbdf910a575a7370c63bff6f65596bcfc36f6736a0a698391f53f870dd15b8f:THIRD_PARTY_NOTICES.md:generic-api-key:19
+# 2. README.md:32 — "expired tokens, blank/placeholder tokens"
+bcbdf910a575a7370c63bff6f65596bcfc36f6736a0a698391f53f870dd15b8f:README.md:generic-api-key:32
