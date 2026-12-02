@@ -22,6 +22,8 @@ Desktop.ini
 .env.*
 local.properties
 *.key
+*.key.b64
+*.pub.b64
 *.pem
 *.p8
 *.p12
@@ -42,3 +44,4 @@ local.properties
 *.part
 *.log
 support-bundle-*.zip
+createmon-support-bundle-*.zip

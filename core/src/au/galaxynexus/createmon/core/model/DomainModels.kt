@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.core.model
 
 import kotlinx.serialization.SerialName
@@ -9,6 +13,11 @@ object LauncherBuildInfo {
     const val TARGET_MINECRAFT_VERSION: String = "1.21.1"
     const val TARGET_NEOFORGE_VERSION: String = "21.1.266"
     const val TARGET_JAVA_MAJOR: Int = 21
+    const val LICENSE_SPDX: String = "GPL-3.0-or-later"
+    const val LICENSE_NAME: String = "GNU General Public License v3.0 or later"
+    const val SOURCE_REPOSITORY_URL: String = "https://github.com/createmon-adventures/createmon-launcher"
+    const val MINECRAFT_DISCLAIMER: String =
+        "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT."
     const val CREATEMON_PROMISE: String =
         "A community worth being part of. A world worth exploring. An adventure worth returning to."
 }
@@ -82,8 +91,8 @@ enum class TrainerRank(
     @SerialName("new_adventurer")
     NEW_ADVENTURER(1, "New Adventurer"),
 
-    @SerialName("pokemon_trainer")
-    POKEMON_TRAINER(2, "Pokémon Trainer"),
+    @SerialName("createmon_trainer")
+    CREATEMON_TRAINER(2, "Createmon Trainer"),
 
     @SerialName("experienced_trainer")
     EXPERIENCED_TRAINER(3, "Experienced Trainer"),

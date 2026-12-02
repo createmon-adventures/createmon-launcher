@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.auth
 
 import au.galaxynexus.createmon.core.security.LogRedactor
