@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.auth
 
 import au.galaxynexus.createmon.core.security.LogRedactor
@@ -96,7 +100,7 @@ class AccountManager(
         }
     }
 
-    suspend fun recordAuthenticatedSession(result: AuthResult.Success) = mutex.withLock {
+    internal suspend fun recordAuthenticatedSession(result: AuthResult.Success) = mutex.withLock {
         require(result.tokens.entitlementVerified) {
             "Cannot record an authenticated session without verified Minecraft entitlement"
         }
@@ -126,6 +130,25 @@ class AccountManager(
         }
         persistRegistry()
         logger.info("Signed out Minecraft account and wiped vault credentials")
+    }
+
+    suspend fun clearAllAccounts() = mutex.withLock {
+        val allAccounts = _state.value.accounts
+        withContext(Dispatchers.IO) {
+            for (account in allAccounts) {
+                vault.deleteTokens(account.uuid)
+            }
+            runCatching { Files.deleteIfExists(registryFile) }
+        }
+        _state.update {
+            it.copy(
+                accounts = emptyList(),
+                activeAccountUuid = null,
+                stage = AuthStage.IDLE,
+                lastError = null,
+            )
+        }
+        logger.info("Cleared all local Minecraft accounts and wiped all stored credentials")
     }
 
     suspend fun acquireValidLaunchToken(uuid: String? = _state.value.activeAccount?.uuid): Pair<MinecraftAccount, String>? =
@@ -158,7 +181,17 @@ class AccountManager(
             )
             return@withLock when (refreshed) {
                 is AuthResult.Success -> {
-                    if (!refreshed.tokens.entitlementVerified) {
+                    if (!refreshed.account.uuid.equals(targetUuid, ignoreCase = true)) {
+                        withContext(Dispatchers.IO) { vault.deleteTokens(targetUuid) }
+                        logger.warn("Rejected refreshed session due to account UUID mismatch")
+                        _state.update {
+                            it.copy(
+                                stage = AuthStage.FAILED,
+                                lastError = "Refreshed session did not match the selected Minecraft account. Please sign in again.",
+                            )
+                        }
+                        null
+                    } else if (!refreshed.tokens.entitlementVerified) {
                         withContext(Dispatchers.IO) { vault.deleteTokens(targetUuid) }
                         _state.update {
                             it.copy(
@@ -168,8 +201,12 @@ class AccountManager(
                         }
                         null
                     } else {
-                        handleAuthResultLocked(refreshed)
-                        refreshed.account to refreshed.tokens.minecraftAccessToken
+                        val persisted = handleAuthResultLocked(refreshed)
+                        if (persisted is AuthResult.Success) {
+                            refreshed.account to refreshed.tokens.minecraftAccessToken
+                        } else {
+                            null
+                        }
                     }
                 }
 
@@ -196,11 +233,31 @@ class AccountManager(
         }
 
     private suspend fun handleAuthResultLocked(result: AuthResult): AuthResult {
-        when (result) {
+        return when (result) {
             is AuthResult.Success -> {
-                withContext(Dispatchers.IO) {
-                    vault.saveTokens(result.account.uuid, result.tokens)
+                val saveOutcome = runCatching {
+                    withContext(Dispatchers.IO) {
+                        vault.saveTokens(result.account.uuid, result.tokens)
+                    }
                 }
+                if (saveOutcome.isFailure) {
+                    val reason = LogRedactor.redact(
+                        saveOutcome.exceptionOrNull()?.message
+                            ?: saveOutcome.exceptionOrNull()?.let { it::class.simpleName }.orEmpty()
+                    )
+                    logger.warn("Failed to persist tokens in credential vault ({}): {}", vault.backendName, reason)
+                    val failure = AuthResult.Failure(
+                        AuthError.Unexpected("Unable to store credentials in ${vault.backendName}. Please verify OS credential storage access and try again.")
+                    )
+                    _state.update {
+                        it.copy(
+                            stage = AuthStage.FAILED,
+                            lastError = failure.error.userMessage,
+                        )
+                    }
+                    return failure
+                }
+
                 val updatedList = _state.value.accounts.filterNot { it.uuid == result.account.uuid } + result.account
                 _state.update {
                     it.copy(
@@ -214,6 +271,7 @@ class AccountManager(
                     persistRegistry()
                 }
                 logger.info("Authenticated legitimate Minecraft account '{}'", result.account.username)
+                result
             }
 
             is AuthResult.Failure -> {
@@ -223,9 +281,9 @@ class AccountManager(
                         lastError = result.error.userMessage,
                     )
                 }
+                result
             }
         }
-        return result
     }
 
     private suspend fun persistRegistry() = withContext(Dispatchers.IO) {

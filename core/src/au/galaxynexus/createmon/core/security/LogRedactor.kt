@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.core.security
 
 /**
@@ -38,7 +42,7 @@ object LogRedactor {
     )
 
     private val oauthQueryParamPattern = Regex(
-        """([?&](?:code|access_token|refresh_token|id_token|code_verifier)=)([^&\s"'`]+)""",
+        """([?&](?:code|state|access_token|refresh_token|id_token|code_verifier)=)([^&\s"'`]+)""",
         RegexOption.IGNORE_CASE,
     )
 

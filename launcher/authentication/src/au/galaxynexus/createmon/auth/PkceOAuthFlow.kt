@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 package au.galaxynexus.createmon.auth
 
 import com.sun.net.httpserver.HttpExchange
@@ -69,6 +73,13 @@ object PkceGenerator {
         redirectUri: String,
         pkce: PkceSession,
     ): String {
+        val endpointUri = java.net.URI.create(authorizeEndpoint)
+        val scheme = endpointUri.scheme?.lowercase()
+        val host = endpointUri.host?.lowercase()
+        val isLoopback = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+        require(scheme == "https" || (scheme == "http" && isLoopback)) {
+            "OAuth authorizeEndpoint must use HTTPS (or loopback HTTP for local testing)"
+        }
         val params = linkedMapOf(
             "client_id" to clientId,
             "response_type" to "code",
@@ -99,6 +110,7 @@ sealed interface OAuthCallbackResult {
  *
  * Security properties:
  * - Never binds wildcard addresses (`0.0.0.0` / `::`).
+ * - Verifies remote peer address is loopback and validates HTTP `Host` header against loopback hosts (DNS-rebinding defense).
  * - Enforces exact path `/callback`, `GET`-only method, bounded query length, and single-use consumption.
  * - Uses constant-time comparison for anti-CSRF [expectedState].
  * - Escapes HTML output and sets strict CSP / `Cache-Control: no-store` / `X-Content-Type-Options: nosniff`.
@@ -145,8 +157,30 @@ class LoopbackOAuthCallbackServer(
         }
     }
 
+    private fun isAllowedLoopbackHostHeader(hostHeader: String?): Boolean {
+        val normalized = hostHeader?.trim()?.lowercase() ?: return false
+        return normalized == "localhost" ||
+            normalized == "localhost:$port" ||
+            normalized == "127.0.0.1" ||
+            normalized == "127.0.0.1:$port" ||
+            normalized == "[::1]" ||
+            normalized == "[::1]:$port"
+    }
+
     private fun handleExchange(exchange: HttpExchange) {
         try {
+            val remoteAddr = exchange.remoteAddress?.address
+            if (remoteAddr == null || !remoteAddr.isLoopbackAddress) {
+                sendTextResponse(exchange, 403, "Forbidden")
+                return
+            }
+
+            val hostHeader = exchange.requestHeaders.getFirst("Host")
+            if (!isAllowedLoopbackHostHeader(hostHeader)) {
+                sendTextResponse(exchange, 403, "Forbidden: invalid Host header")
+                return
+            }
+
             val requestPath = exchange.requestURI.rawPath ?: exchange.requestURI.path.orEmpty()
             if (requestPath != CALLBACK_PATH) {
                 sendTextResponse(exchange, 404, "Not Found")
