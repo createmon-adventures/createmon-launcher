@@ -15,50 +15,53 @@ Createmon Adventures Launcher is developed and maintained for the **Createmon Ad
 
 ## 2. Principles
 
-- **Zero telemetry by default**: The launcher does not send analytics, advertising identifiers, or behavioral tracking data.
+- **Zero background telemetry**: The launcher collects no analytics, advertising identifiers, or behavioral tracking data.
 - **No passwords handled**: Microsoft account sign-in happens exclusively in your operating system's default web browser. The launcher never sees or stores your Microsoft password.
-- **Local-first storage**: Settings, game instances, caches, logs, and encrypted account tokens remain on your local machine.
+- **Local-first storage**: Settings, game instances, caches, logs, and encrypted account credentials remain on your local machine.
+- **Explicit opt-in for optional integrations**: Discord Rich Presence is disabled by default (`PrivacySettings.discordRichPresenceEnabled = false`).
 
 ## 3. Information Processed Locally
 
 | Data Category | Purpose | Storage Location & Protection |
 | --- | --- | --- |
-| Minecraft UUID & Username | Display signed-in profile and pass required launch arguments to Minecraft | Local account index (`accounts.json`); no tokens stored in this file |
-| OAuth Refresh Token & Short-Lived Minecraft Access Token | Authenticate with Minecraft Services and refresh expired sessions without frequent re-login | Encrypted via Windows DPAPI (`CryptProtectData`) on Windows, system keyring (`secret-tool` / libsecret) on Linux, or session-only in-memory storage when no OS vault is available |
+| Minecraft UUID, Username & optional skin/cape URL | Display signed-in profile and pass required launch arguments to Minecraft | Local account index (`accounts.json`); no credentials stored in this file |
+| Microsoft Refresh & Short-Lived Minecraft Session Credentials | Authenticate with Minecraft Services and refresh expired sessions without frequent re-login | Encrypted via Windows DPAPI (`CryptProtectData`) on Windows, system keyring (`secret-tool` / libsecret) on Linux, macOS Keychain (`/usr/bin/security -i` via stdin) on macOS, or session-only in-memory storage (`SessionOnlyCredentialVault`) when no OS vault is available |
 | Launcher Settings & Memory Preferences | Remember RAM allocation, release channel, window preferences, and privacy toggles | Local `settings.json` inside your OS user config/data directory |
 | Hardware Summary (CPU, RAM, GPU, OS, Java version) | Recommend safe RAM allocation and diagnose launch issues locally | Computed locally on demand; never transmitted automatically |
-| Diagnostic Logs & Exported Support Bundles | Help you troubleshoot crashes or share redacted diagnostics voluntarily | Written locally; tokens, JWTs, OAuth codes, XBL headers, and user home paths are scrubbed via `LogRedactor` |
+| Diagnostic Logs & Exported Support Bundles | Help you troubleshoot crashes or share redacted diagnostics voluntarily | Written locally; credentials, JWTs, XBL headers, OAuth codes/states, and user home paths are scrubbed via `LogRedactor` |
 
 ## 4. External Services Contacted
 
 The launcher only communicates with the following external services when needed for explicit user actions:
 
-1. **Microsoft Identity Platform (`login.microsoftonline.com`)** — OAuth 2.0 + PKCE authorization and token refresh during sign-in.
-2. **Xbox Live & XSTS (`user.auth.xboxlive.com`, `xsts.auth.xboxlive.com`)** — Exchange Microsoft tokens for Xbox Live/XSTS tokens required by Mojang.
+1. **Microsoft Identity Platform (`login.microsoftonline.com`)** — OAuth 2.0 + PKCE authorization and session refresh during sign-in.
+2. **Xbox Live & XSTS (`user.auth.xboxlive.com`, `xsts.auth.xboxlive.com`)** — Exchange Microsoft credentials for Xbox Live/XSTS assertions required by Mojang.
 3. **Mojang / Minecraft Services (`api.minecraftservices.com`, `piston-meta.mojang.com`, `libraries.minecraft.net`, `resources.download.minecraft.net`)** — Verify Minecraft: Java Edition ownership, fetch player profile, and download official game files.
 4. **NeoForge Maven (`maven.neoforged.net`)** — Download and verify the official NeoForge mod loader installer.
 5. **Eclipse Adoptium (`api.adoptium.net`, `github.com` / Adoptium CDN)** — Download a managed Java 21 runtime when requested.
-6. **Modrinth / Approved Modpack Content Hosts (e.g., `cdn.modrinth.com`, `api.modrinth.com`)** — Download hash-verified modpack files declared in signed manifests.
-7. **Createmon Platform Services (Optional, when configured)** — Server status, news/events, signed manifests, and optional regional edge proxy routing. When unconfigured, no requests are sent.
-8. **Discord Desktop Client (Strictly Opt-In, Local IPC Only)** — Disabled by default (`PrivacySettings.discordRichPresenceEnabled = false`). When explicitly enabled by the user, sends local Rich Presence state (e.g., menu/in-game status) to the locally running Discord client over OS IPC using Application ID `1574893413541613799`. Clearing the toggle immediately clears presence and closes the local IPC pipe.
+6. **Modrinth / Approved Modpack Content Hosts (`cdn.modrinth.com`, `api.modrinth.com`, `edge.forgecdn.net`, `mediafilez.forgecdn.net`)** — Download hash-verified modpack files declared in signed manifests, or resolve local mod SHA-512 hashes during optional profile import.
+7. **Createmon Platform & Update Services (Optional, when configured)** — Server status, news/events, signed manifests, signed launcher update feed, and optional regional edge proxy routing. When unconfigured, no requests are sent.
+8. **Minecraft Server Endpoints (User-triggered diagnostics / launch)** — TCP latency probes when you click **Run test** in Network settings (skipped automatically when the server is known offline).
+9. **Discord Desktop Client (Strictly Opt-In, Local IPC Only)** — Disabled by default. When explicitly enabled by the user, sends only `"Createmon Adventures"` and your active release channel to the locally running Discord client over OS IPC (Windows named pipe or Linux/macOS Unix domain socket) using Application ID `1574893413541613799` — never credentials, Microsoft identity, or world saves. Disabling immediately clears presence and closes the IPC connection.
 
 ## 5. Telemetry & Diagnostics
 
-- `PrivacySettings.anonymousDiagnosticsOptIn` defaults to `false`. Currently, no automated telemetry upload endpoint is implemented.
-- **Support Bundle Export** is strictly user-initiated. Before writing the ZIP archive, `SupportBundleExporter` shows a preview of included files and redacts credentials and user home directory paths.
+- **Zero automated telemetry**: No automated analytics or crash-report upload endpoint is implemented or enabled.
+- **Support Bundle Export** is strictly user-initiated. Before writing the ZIP archive, `SupportBundleExporter` shows a preview of every included file and redacts credentials and user home directory paths.
 
 ## 6. Data Retention & Local Deletion
 
-- **Sign Out**: Signing out immediately removes the account's tokens from the OS credential vault (`CredentialVault.delete`) and removes the account metadata entry.
-- **Revoked / Expired Sessions**: If Microsoft rejects a refresh token as revoked or invalid, the launcher automatically deletes the stored credentials from the vault.
-- **Full Local Deletion**: Because launcher state is stored locally in your standard OS application directories (`%LOCALAPPDATA%\Createmon Adventures` on Windows, XDG data/config/cache directories on Linux, `~/Library/Application Support/Createmon Adventures` on macOS), deleting those directories removes all local launcher data.
+- **Sign Out (Single Account)**: Signing out immediately deletes the account's credentials from the OS credential vault (`CredentialVault.deleteTokens`) and removes the account metadata entry.
+- **Remove All Accounts**: Within **Settings → Accounts** or **Settings → Privacy**, **Remove all** calls `AccountManager.clearAllAccounts()`, which deletes every stored account's vault entry and removes `accounts.json` from disk.
+- **Revoked / Expired / Mismatched Sessions**: If Microsoft rejects a refresh grant as revoked/invalid, or if a refresh returns a mismatched Minecraft UUID, the launcher automatically purges the stored credentials from the vault.
+- **Full Local Deletion**: Because launcher state is stored locally in your standard OS application directories (`%LOCALAPPDATA%\Createmon Adventures` on Windows, XDG data/config/cache directories on Linux, `~/Library/Application Support/Createmon Adventures` and `~/Library/Caches/Createmon Adventures` on macOS), deleting those directories removes all local launcher data.
 
 ## 7. Your Controls
 
-Within **Settings → Privacy**, you can:
+Within **Settings → Privacy** and **Settings → Accounts**, you can:
 
 - Enable or disable **Discord Rich Presence** (disabled by default).
 - Review and control crash report prompts.
-- Sign out and wipe cached account credentials at any time.
+- Cancel an in-progress Microsoft sign-in, sign out of an individual account, or remove all local accounts and wipe all stored credentials at any time.
 
-See [`docs/privacy.md`](docs/privacy.md) for the technical data-flow inventory.
+See [`docs/privacy.md`](docs/privacy.md) for the complete technical outbound data-flow inventory.

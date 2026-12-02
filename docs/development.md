@@ -10,7 +10,7 @@ The repository includes the JetBrains Amper build wrapper (`./kotlin` on Linux/m
 
 ## Common Commands
 
-### Run All Tests
+### Run All Active JVM Tests
 
 Windows (PowerShell):
 
@@ -26,6 +26,8 @@ chmod +x ./kotlin
 ./kotlin test -m core -p jvm
 ./kotlin test -m platform -m distribution -m authentication -m minecraft -m createmon-api -m network-routing -m updater -m desktopApp
 ```
+
+*(Note: Always pass `-p jvm` when running tests for the multiplatform `core` module so Amper runs the JVM test suite without downloading browser/Node toolchains for unused JS/Wasm targets.)*
 
 ### Build Desktop Application & CLI Tools
 
@@ -48,9 +50,9 @@ chmod +x ./kotlin
 
 ## Testing Notes: Mocked vs. Live Authentication
 
-- Automated tests in `launcher/authentication` use deterministic in-process HTTP servers (`com.sun.net.httpserver.HttpServer`) and Ktor `MockEngine` to verify the full 6-stage OAuth + PKCE → XBL → XSTS → Minecraft Services → Entitlement → Profile flow, loopback security controls, and vault persistence.
+- Automated tests in `launcher/authentication` use deterministic in-process HTTP servers (`com.sun.net.httpserver.HttpServer`) and an injectable `VaultCommandRunner` to verify the full 6-stage OAuth + PKCE → XBL → XSTS → Minecraft Services → Entitlement → Profile flow, loopback DNS-rebinding & CSRF/replay controls, macOS Keychain stdin transport, and vault persistence.
 - **Microsoft/Mojang Minecraft Services AppID approval is currently pending.** Live sign-in against Mojang's `login_with_xbox` endpoint will return a `403` application registration error until Mojang approves Client ID `14d2899e-135a-421a-baa2-c8e9e8d995b7`.
-- Never disable or weaken ownership checks or token validation to work around pending approval.
+- Never disable or weaken ownership checks or credential validation to work around pending approval.
 
 ## Packaging Scripts (Maintainers)
 
@@ -60,9 +62,10 @@ Platform packaging scripts live under `packaging/`:
 - `packaging/build-linux-package.sh`
 - `packaging/build-macos-bundle.sh`
 
-Produced packages are **unsigned** unless code-signing credentials (Windows Authenticode / Apple Developer ID) are provided in the build environment. Do not distribute unsigned installers as official production releases.
+All scripts require a strict numeric `X.Y.Z` version for `jpackage`, bundle `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `TRADEMARKS.md`, and export a `GPL-3.0-or-later` Corresponding Source archive (`git archive`). Produced packages are **unsigned** unless code-signing credentials (Windows Authenticode / Apple Developer ID) are provided in the build environment. See [`docs/release-process.md`](release-process.md).
 
 ## Repository Hygiene
 
-- Never commit `.idea/`, `build/`, `.env*`, private keys, credential vault files, or personal workstation paths.
-- Keep `libs.versions.toml` and module `module.yaml` versions pinned and reviewed for CVEs before merging updates.
+- Never commit `.idea/`, `build/`, `.env*`, private keys (`*.key`, `*.key.b64`, `*.pem`), credential vault files, support bundles, or personal workstation paths.
+- Every first-party `.kt` file under `au/galaxynexus/createmon/` must include `SPDX-License-Identifier: GPL-3.0-or-later` at the top of the file.
+- Keep `libs.versions.toml` and module `module.yaml` versions pinned and reviewed for CVEs and `GPL-3.0-or-later` compatibility before merging updates.
