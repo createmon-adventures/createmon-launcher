@@ -62,10 +62,27 @@ jobs:
       - name: Grant execute permission to Kotlin wrapper
         run: chmod +x ./kotlin
 
-      - name: Run authentication, launch, distribution, privacy, and updater security suites
+      - name: Run authentication, launch, distribution, API, privacy, updater, and UI security suites
         run: |
           ./kotlin test -m core -p jvm
-          ./kotlin test -m authentication -m distribution -m minecraft -m platform -m updater -m network-routing
+          ./kotlin test -m authentication -m distribution -m minecraft -m platform -m createmon-api -m updater -m network-routing -m desktopApp
+
+      - name: Verify GPL-3.0-or-later licence files and first-party SPDX headers
+        run: |
+          set -euo pipefail
+          test -f LICENSE
+          grep -q "GNU GENERAL PUBLIC LICENSE" LICENSE
+          grep -q "Version 3, 29 June 2007" LICENSE
+          test -f THIRD_PARTY_NOTICES.md
+          test -f TRADEMARKS.md
+          MISSING=0
+          while IFS= read -r file; do
+            if ! head -n 5 "$file" | grep -q "SPDX-License-Identifier: GPL-3.0-or-later"; then
+              echo "::error file=${file}::Missing 'SPDX-License-Identifier: GPL-3.0-or-later' header"
+              MISSING=1
+            fi
+          done < <(git ls-files '*au/galaxynexus/createmon/*.kt' 'app/desktopApp/src/main.kt')
+          exit "$MISSING"
 
       - name: Verify remediated dependency versions (Ktor >= 3.6.1, Logback >= 1.6.8)
         run: |

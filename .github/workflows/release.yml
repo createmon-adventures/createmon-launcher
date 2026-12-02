@@ -39,8 +39,8 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
-          if ($env:RELEASE_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$') {
-            throw "Invalid semantic version: '$env:RELEASE_VERSION'"
+          if ($env:RELEASE_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw "Invalid jpackage numeric version (expected X.Y.Z): '$env:RELEASE_VERSION'"
           }
           .\packaging\build-windows-installer.ps1 -Version $env:RELEASE_VERSION
 
@@ -73,15 +73,21 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Verify tests before packaging
+        run: |
+          chmod +x ./kotlin
+          ./kotlin test -m core -p jvm
+          ./kotlin test -m platform -m distribution -m authentication -m minecraft -m createmon-api -m network-routing -m updater -m desktopApp
+
       - name: Validate release version and build Linux package via jpackage
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
-          if ! [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]; then
-            echo "::error::Invalid semantic version: $RELEASE_VERSION"
+          if ! [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid jpackage numeric version (expected X.Y.Z): $RELEASE_VERSION"
             exit 1
           fi
-          chmod +x ./kotlin ./packaging/build-linux-package.sh
+          chmod +x ./packaging/build-linux-package.sh
           ./packaging/build-linux-package.sh "$RELEASE_VERSION"
 
       - name: Upload Linux artifact
@@ -106,15 +112,21 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Verify tests before packaging
+        run: |
+          chmod +x ./kotlin
+          ./kotlin test -m core -p jvm
+          ./kotlin test -m platform -m distribution -m authentication -m minecraft -m createmon-api -m network-routing -m updater -m desktopApp
+
       - name: Validate release version and build macOS bundle via jpackage
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
-          if ! [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]; then
-            echo "::error::Invalid semantic version: $RELEASE_VERSION"
+          if ! [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid jpackage numeric version (expected X.Y.Z): $RELEASE_VERSION"
             exit 1
           fi
-          chmod +x ./kotlin ./packaging/build-macos-bundle.sh
+          chmod +x ./packaging/build-macos-bundle.sh
           ./packaging/build-macos-bundle.sh "$RELEASE_VERSION"
 
       - name: Notarization notice
@@ -128,5 +140,36 @@ jobs:
         with:
           name: createmon-launcher-macos
           path: build/dist/macos/**
+          retention-days: 7
+          if-no-files-found: error
+
+  corresponding-source:
+    name: Package GPL-3.0-or-later Corresponding Source Archive
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Export Corresponding Source tarball and SHA-256 checksum
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid release version (expected X.Y.Z): $RELEASE_VERSION"
+            exit 1
+          fi
+          mkdir -p build/dist/source
+          ARCHIVE="build/dist/source/createmon-launcher-${RELEASE_VERSION}-src.tar.gz"
+          git archive --format=tar.gz --prefix="createmon-launcher-${RELEASE_VERSION}/" HEAD -o "$ARCHIVE"
+          (cd build/dist/source && sha256sum "$(basename "$ARCHIVE")" > "createmon-launcher-${RELEASE_VERSION}-src.tar.gz.sha256")
+          cp LICENSE THIRD_PARTY_NOTICES.md TRADEMARKS.md build/dist/source/
+
+      - name: Upload Corresponding Source artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: createmon-launcher-corresponding-source
+          path: build/dist/source/**
           retention-days: 7
           if-no-files-found: error

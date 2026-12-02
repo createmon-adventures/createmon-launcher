@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ windows-latest, ubuntu-latest ]
+        os: [ windows-latest, ubuntu-latest, macos-14 ]
 
     steps:
       - name: Checkout repository
@@ -33,7 +33,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Grant execute permission to Kotlin wrapper (Linux)
+      - name: Grant execute permission to Kotlin wrapper (Unix)
         if: runner.os != 'Windows'
         run: chmod +x ./kotlin
 
@@ -44,7 +44,7 @@ jobs:
           .\kotlin.bat test -m core -p jvm
           .\kotlin.bat test -m platform -m distribution -m authentication -m minecraft -m createmon-api -m network-routing -m updater -m desktopApp
 
-      - name: Run unit & integration tests across all active JVM modules (Linux)
+      - name: Run unit & integration tests across all active JVM modules (Unix)
         if: runner.os != 'Windows'
         run: |
           ./kotlin test -m core -p jvm
@@ -55,6 +55,6 @@ jobs:
         shell: pwsh
         run: .\kotlin.bat build -m design-system -m desktopApp -m manifest-generator
 
-      - name: Compile desktop application and CLI tools (Linux)
+      - name: Compile desktop application and CLI tools (Unix)
         if: runner.os != 'Windows'
         run: ./kotlin build -m design-system -m desktopApp -m manifest-generator
